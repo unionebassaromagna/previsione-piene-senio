@@ -1,0 +1,597 @@
+{
+  "schema_version": 2,
+  "basin": "Fiume Senio",
+  "csv_signature": "[[\"senio_dic_2025.xlsx\", 42736, 1768377686], [\"senio_mar_2025.xlsx\", 32127, 1742474002], [\"senio_set_2024.xlsx\", 32813, 1742474405]]",
+  "event_files": [
+    "senio_dic_2025.xlsx",
+    "senio_mar_2025.xlsx",
+    "senio_set_2024.xlsx"
+  ],
+  "event_names": [
+    "Settembre 2024",
+    "Marzo 2025",
+    "Dicembre 2025"
+  ],
+  "n_events": 3,
+  "n_waves_matched": 4,
+  "stations_order": [
+    "Casola Valsenio",
+    "Tebano",
+    "Castelbolognese",
+    "Ponte Felisio",
+    "Cotignola",
+    "Fusignano",
+    "Alfonsine"
+  ],
+  "waves": [
+    {
+      "evento": "Settembre 2024",
+      "onda": "Settembre 2024",
+      "principale": true,
+      "peaks": {
+        "Casola Valsenio": {
+          "level_m": 1.19,
+          "time_utc": "2024-09-18 17:30",
+          "truncated": false
+        },
+        "Tebano": {
+          "level_m": 7.41,
+          "time_utc": "2024-09-18 21:45",
+          "truncated": false
+        },
+        "Castelbolognese": {
+          "level_m": 7.64,
+          "time_utc": "2024-09-18 23:00",
+          "truncated": false
+        },
+        "Ponte Felisio": {
+          "level_m": 8.09,
+          "time_utc": "2024-09-19 01:30",
+          "truncated": false
+        },
+        "Cotignola": {
+          "level_m": 16.43,
+          "time_utc": "2024-09-19 01:45",
+          "truncated": false
+        },
+        "Fusignano": {
+          "level_m": 13.09,
+          "time_utc": "2024-09-19 03:15",
+          "truncated": false
+        },
+        "Alfonsine": {
+          "level_m": 13.08,
+          "time_utc": "2024-09-19 04:15",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "evento": "Marzo 2025",
+      "onda": "Marzo 2025",
+      "principale": true,
+      "peaks": {
+        "Casola Valsenio": {
+          "level_m": 0.24,
+          "time_utc": "2025-03-14 19:00",
+          "truncated": false
+        },
+        "Tebano": {
+          "level_m": 5.45,
+          "time_utc": "2025-03-14 20:45",
+          "truncated": false
+        },
+        "Castelbolognese": {
+          "level_m": 5.1,
+          "time_utc": "2025-03-14 22:00",
+          "truncated": false
+        },
+        "Ponte Felisio": {
+          "level_m": 5.97,
+          "time_utc": "2025-03-14 23:30",
+          "truncated": false
+        },
+        "Cotignola": {
+          "level_m": 15.01,
+          "time_utc": "2025-03-15 00:15",
+          "truncated": false
+        },
+        "Fusignano": {
+          "level_m": 12.07,
+          "time_utc": "2025-03-15 02:15",
+          "truncated": false
+        },
+        "Alfonsine": {
+          "level_m": 12.22,
+          "time_utc": "2025-03-15 03:00",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "evento": "Dicembre 2025",
+      "onda": "Dicembre 2025 (Onda 1)",
+      "principale": false,
+      "peaks": {
+        "Casola Valsenio": {
+          "level_m": -0.73,
+          "time_utc": "2025-12-24 16:15",
+          "truncated": false
+        },
+        "Tebano": {
+          "level_m": 4.26,
+          "time_utc": "2025-12-24 19:00",
+          "truncated": false
+        },
+        "Castelbolognese": {
+          "level_m": 3.83,
+          "time_utc": "2025-12-24 20:45",
+          "truncated": false
+        },
+        "Ponte Felisio": {
+          "level_m": 4.87,
+          "time_utc": "2025-12-24 22:00",
+          "truncated": false
+        },
+        "Cotignola": {
+          "level_m": 14.51,
+          "time_utc": "2025-12-25 00:00",
+          "truncated": false
+        },
+        "Fusignano": {
+          "level_m": 10.83,
+          "time_utc": "2025-12-25 02:15",
+          "truncated": false
+        },
+        "Alfonsine": {
+          "level_m": 10.71,
+          "time_utc": "2025-12-25 04:15",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "evento": "Dicembre 2025",
+      "onda": "Dicembre 2025 (Onda 2)",
+      "principale": true,
+      "peaks": {
+        "Casola Valsenio": {
+          "level_m": -0.12,
+          "time_utc": "2025-12-25 16:30",
+          "truncated": false
+        },
+        "Tebano": {
+          "level_m": 5.77,
+          "time_utc": "2025-12-25 16:15",
+          "truncated": false
+        },
+        "Castelbolognese": {
+          "level_m": 5.53,
+          "time_utc": "2025-12-25 19:45",
+          "truncated": false
+        },
+        "Ponte Felisio": {
+          "level_m": 6.27,
+          "time_utc": "2025-12-25 21:00",
+          "truncated": false
+        },
+        "Cotignola": {
+          "level_m": 15.86,
+          "time_utc": "2025-12-25 22:45",
+          "truncated": false
+        },
+        "Fusignano": {
+          "level_m": 12.12,
+          "time_utc": "2025-12-26 00:30",
+          "truncated": false
+        },
+        "Alfonsine": {
+          "level_m": 12.11,
+          "time_utc": "2025-12-26 01:45",
+          "truncated": false
+        }
+      }
+    }
+  ],
+  "main_peaks_by_event": {
+    "Settembre 2024": {
+      "Casola Valsenio": {
+        "level_m": 1.19,
+        "time_utc": "2024-09-18 17:30",
+        "truncated": false
+      },
+      "Tebano": {
+        "level_m": 7.41,
+        "time_utc": "2024-09-18 21:45",
+        "truncated": false
+      },
+      "Castelbolognese": {
+        "level_m": 7.64,
+        "time_utc": "2024-09-18 23:00",
+        "truncated": false
+      },
+      "Ponte Felisio": {
+        "level_m": 8.09,
+        "time_utc": "2024-09-19 01:30",
+        "truncated": false
+      },
+      "Cotignola": {
+        "level_m": 16.43,
+        "time_utc": "2024-09-19 01:45",
+        "truncated": false
+      },
+      "Fusignano": {
+        "level_m": 13.09,
+        "time_utc": "2024-09-19 03:15",
+        "truncated": false
+      },
+      "Alfonsine": {
+        "level_m": 13.08,
+        "time_utc": "2024-09-19 04:15",
+        "truncated": false
+      }
+    },
+    "Marzo 2025": {
+      "Casola Valsenio": {
+        "level_m": 0.24,
+        "time_utc": "2025-03-14 19:00",
+        "truncated": false
+      },
+      "Tebano": {
+        "level_m": 5.45,
+        "time_utc": "2025-03-14 20:45",
+        "truncated": false
+      },
+      "Castelbolognese": {
+        "level_m": 5.1,
+        "time_utc": "2025-03-14 22:00",
+        "truncated": false
+      },
+      "Ponte Felisio": {
+        "level_m": 5.97,
+        "time_utc": "2025-03-14 23:30",
+        "truncated": false
+      },
+      "Cotignola": {
+        "level_m": 15.01,
+        "time_utc": "2025-03-15 00:15",
+        "truncated": false
+      },
+      "Fusignano": {
+        "level_m": 12.07,
+        "time_utc": "2025-03-15 02:15",
+        "truncated": false
+      },
+      "Alfonsine": {
+        "level_m": 12.22,
+        "time_utc": "2025-03-15 03:00",
+        "truncated": false
+      }
+    },
+    "Dicembre 2025": {
+      "Casola Valsenio": {
+        "level_m": -0.12,
+        "time_utc": "2025-12-25 16:30",
+        "truncated": false
+      },
+      "Tebano": {
+        "level_m": 5.77,
+        "time_utc": "2025-12-25 16:15",
+        "truncated": false
+      },
+      "Castelbolognese": {
+        "level_m": 5.53,
+        "time_utc": "2025-12-25 19:45",
+        "truncated": false
+      },
+      "Ponte Felisio": {
+        "level_m": 6.27,
+        "time_utc": "2025-12-25 21:00",
+        "truncated": false
+      },
+      "Cotignola": {
+        "level_m": 15.86,
+        "time_utc": "2025-12-25 22:45",
+        "truncated": false
+      },
+      "Fusignano": {
+        "level_m": 12.12,
+        "time_utc": "2025-12-26 00:30",
+        "truncated": false
+      },
+      "Alfonsine": {
+        "level_m": 12.11,
+        "time_utc": "2025-12-26 01:45",
+        "truncated": false
+      }
+    }
+  },
+  "relations": {
+    "Casola Valsenio": {
+      "Tebano": {
+        "n_waves": 3,
+        "lag_hours": 2.82,
+        "lag_minutes": 169,
+        "lag_std_hours": 1.03,
+        "slope": 1.5158,
+        "intercept": 5.353,
+        "ratio_median": 2.433,
+        "x_offset": 2.0,
+        "w_ols": 0.79,
+        "corr": 0.989,
+        "mae_m": 0.2
+      },
+      "Castelbolognese": {
+        "n_waves": 4,
+        "lag_hours": 3.95,
+        "lag_minutes": 237,
+        "lag_std_hours": 1.01,
+        "slope": 1.7498,
+        "intercept": 5.2713,
+        "ratio_median": 2.6682,
+        "x_offset": 2.0,
+        "w_ols": 0.87,
+        "corr": 0.956,
+        "mae_m": 0.33
+      },
+      "Ponte Felisio": {
+        "n_waves": 4,
+        "lag_hours": 5.35,
+        "lag_minutes": 321,
+        "lag_std_hours": 1.43,
+        "slope": 1.4847,
+        "intercept": 6.0847,
+        "ratio_median": 3.0001,
+        "x_offset": 2.0,
+        "w_ols": 0.87,
+        "corr": 0.962,
+        "mae_m": 0.24
+      },
+      "Cotignola": {
+        "n_waves": 4,
+        "lag_hours": 6.95,
+        "lag_minutes": 417,
+        "lag_std_hours": 1.19,
+        "slope": 0.8128,
+        "intercept": 15.3346,
+        "ratio_median": 7.5685,
+        "x_offset": 2.0,
+        "w_ols": 0.87,
+        "corr": 0.821,
+        "mae_m": 0.7
+      },
+      "Fusignano": {
+        "n_waves": 4,
+        "lag_hours": 8.82,
+        "lag_minutes": 529,
+        "lag_std_hours": 1.16,
+        "slope": 1.0243,
+        "intercept": 11.879,
+        "ratio_median": 5.9176,
+        "x_offset": 2.0,
+        "w_ols": 0.87,
+        "corr": 0.958,
+        "mae_m": 0.39
+      },
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 10.0,
+        "lag_minutes": 600,
+        "lag_std_hours": 1.51,
+        "slope": 1.0777,
+        "intercept": 11.8737,
+        "ratio_median": 5.9484,
+        "x_offset": 2.0,
+        "w_ols": 0.87,
+        "corr": 0.951,
+        "mae_m": 0.36
+      }
+    },
+    "Tebano": {
+      "Castelbolognese": {
+        "n_waves": 4,
+        "lag_hours": 1.67,
+        "lag_minutes": 100,
+        "lag_std_hours": 0.92,
+        "slope": 1.1824,
+        "intercept": -1.2414,
+        "ratio_median": 0.9471,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.999,
+        "mae_m": 0.08
+      },
+      "Ponte Felisio": {
+        "n_waves": 4,
+        "lag_hours": 3.45,
+        "lag_minutes": 207,
+        "lag_std_hours": 0.78,
+        "slope": 0.9976,
+        "intercept": 0.5913,
+        "ratio_median": 1.0936,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.998,
+        "mae_m": 0.07
+      },
+      "Cotignola": {
+        "n_waves": 4,
+        "lag_hours": 4.6,
+        "lag_minutes": 276,
+        "lag_std_hours": 1.15,
+        "slope": 0.6077,
+        "intercept": 11.9751,
+        "ratio_median": 2.7514,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.948,
+        "mae_m": 0.36
+      },
+      "Fusignano": {
+        "n_waves": 4,
+        "lag_hours": 6.47,
+        "lag_minutes": 388,
+        "lag_std_hours": 1.18,
+        "slope": 0.6785,
+        "intercept": 8.1447,
+        "ratio_median": 2.1576,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.98,
+        "mae_m": 0.18
+      },
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 7.88,
+        "lag_minutes": 473,
+        "lag_std_hours": 1.51,
+        "slope": 0.701,
+        "intercept": 8.0185,
+        "ratio_median": 2.1705,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.956,
+        "mae_m": 0.24
+      }
+    },
+    "Castelbolognese": {
+      "Ponte Felisio": {
+        "n_waves": 4,
+        "lag_hours": 1.48,
+        "lag_minutes": 89,
+        "lag_std_hours": 0.52,
+        "slope": 0.8271,
+        "intercept": 1.7301,
+        "ratio_median": 1.1522,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 1.0,
+        "mae_m": 0.04
+      },
+      "Cotignola": {
+        "n_waves": 4,
+        "lag_hours": 2.85,
+        "lag_minutes": 171,
+        "lag_std_hours": 0.37,
+        "slope": 0.5022,
+        "intercept": 12.6781,
+        "ratio_median": 2.9056,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.946,
+        "mae_m": 0.42
+      },
+      "Fusignano": {
+        "n_waves": 4,
+        "lag_hours": 4.57,
+        "lag_minutes": 274,
+        "lag_std_hours": 0.51,
+        "slope": 0.5548,
+        "intercept": 8.9621,
+        "ratio_median": 2.2792,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.968,
+        "mae_m": 0.26
+      },
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 5.75,
+        "lag_minutes": 345,
+        "lag_std_hours": 0.97,
+        "slope": 0.5703,
+        "intercept": 8.8793,
+        "ratio_median": 2.293,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.939,
+        "mae_m": 0.31
+      }
+    },
+    "Ponte Felisio": {
+      "Cotignola": {
+        "n_waves": 4,
+        "lag_hours": 1.23,
+        "lag_minutes": 74,
+        "lag_std_hours": 0.72,
+        "slope": 0.5866,
+        "intercept": 11.7571,
+        "ratio_median": 2.5219,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.94,
+        "mae_m": 0.34
+      },
+      "Fusignano": {
+        "n_waves": 4,
+        "lag_hours": 3.1,
+        "lag_minutes": 186,
+        "lag_std_hours": 0.92,
+        "slope": 0.653,
+        "intercept": 7.9133,
+        "ratio_median": 1.9774,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.969,
+        "mae_m": 0.22
+      },
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 4.2,
+        "lag_minutes": 252,
+        "lag_std_hours": 1.33,
+        "slope": 0.672,
+        "intercept": 7.7963,
+        "ratio_median": 1.9892,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.941,
+        "mae_m": 0.29
+      }
+    },
+    "Cotignola": {
+      "Fusignano": {
+        "n_waves": 4,
+        "lag_hours": 1.88,
+        "lag_minutes": 113,
+        "lag_std_hours": 0.28,
+        "slope": 0.928,
+        "intercept": -2.3128,
+        "ratio_median": 0.7804,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.918,
+        "mae_m": 0.31
+      },
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 2.97,
+        "lag_minutes": 178,
+        "lag_std_hours": 0.67,
+        "slope": 0.942,
+        "intercept": -2.526,
+        "ratio_median": 0.7798,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.879,
+        "mae_m": 0.37
+      }
+    },
+    "Fusignano": {
+      "Alfonsine": {
+        "n_waves": 4,
+        "lag_hours": 1.17,
+        "lag_minutes": 70,
+        "lag_std_hours": 0.47,
+        "slope": 0.9958,
+        "intercept": 0.0532,
+        "ratio_median": 0.9992,
+        "x_offset": 0.0,
+        "w_ols": 0.87,
+        "corr": 0.995,
+        "mae_m": 0.07
+      }
+    },
+    "Alfonsine": {}
+  }
+}
