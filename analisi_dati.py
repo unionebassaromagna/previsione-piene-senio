@@ -1,7 +1,7 @@
 """
 analisi_dati.py
 Pulizia, validazione e analisi idrologico-idraulica delle serie storiche Arpae-SIMC
-per il bacino del Fiume Senio (eventi: Settembre 2024, Marzo 2025, Dicembre 2025).
+per il bacino del Fiume Senio (caricamento dinamico dei file storici presenti nella cartella).
 
 Calcola:
 - Parsing multi-sezione dei file storici Arpae-SIMC (sia CSV con date YYYY-MM-DD HH:MM:SS
@@ -495,8 +495,8 @@ def _mask_cross_station_sensor_glitches(
     bloccato/starato confrontando stazioni contigue fortemente correlate.
     In particolare, su Fusignano -> Alfonsine (lag ~1h, zero idrometrici quasi coincidenti,
     scarto fisico normale entro ±1,5 m), uno scarto sostenuto > 2,0 m per >= 4 campioni
-    indica un malfunzionamento prolungato del sensore (es. Alfonsine bloccata a ~11,3 m
-    in Settembre 2024 prima dell'arrivo della piena).
+    indica un malfunzionamento prolungato del sensore (es. sensore bloccato prima
+    dell'arrivo della piena).
     """
     if "Fusignano" not in df_event.columns or "Alfonsine" not in df_event.columns:
         return
