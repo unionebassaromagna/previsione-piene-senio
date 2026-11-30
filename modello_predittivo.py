@@ -50,7 +50,7 @@ HORIZON_STEPS = HORIZON_HOURS * 4  # 24 passi da 15 minuti
 HORIZONS: List[int] = list(range(1, HORIZON_STEPS + 1))
 DT_HOURS = np.arange(1, HORIZON_STEPS + 1, dtype=float) * (STEP_MINUTES / 60.0)
 
-# Parametri fisici dell'inerzia calibrati sui colmi reali delle 4 stazioni target del Fiume Senio
+# Parametri fisici dell'inerzia e correzione residua calibrati sui dati puliti del Fiume Senio
 STATION_INERTIA_PARAMS: Dict[str, dict] = {
     "Ponte Felisio": {
         "tau_v": 2.75,
@@ -59,8 +59,9 @@ STATION_INERTIA_PARAMS: Dict[str, dict] = {
         "lift_m": 0.36,
         "floodplain_start_m": 6.0,
         "floodplain_damp": 0.24,
-        "blend_kin": 0.52,
-        "alpha": 55.0,
+        "res_weight": 0.55,
+        "z_clip": 3.0,
+        "alpha": 80.0,
     },
     "Cotignola": {
         "tau_v": 2.85,
@@ -69,8 +70,9 @@ STATION_INERTIA_PARAMS: Dict[str, dict] = {
         "lift_m": 0.36,
         "floodplain_start_m": 14.5,
         "floodplain_damp": 0.24,
-        "blend_kin": 0.52,
-        "alpha": 55.0,
+        "res_weight": 0.55,
+        "z_clip": 3.0,
+        "alpha": 80.0,
     },
     "Fusignano": {
         "tau_v": 2.95,
@@ -79,8 +81,9 @@ STATION_INERTIA_PARAMS: Dict[str, dict] = {
         "lift_m": 0.35,
         "floodplain_start_m": 11.8,
         "floodplain_damp": 0.24,
-        "blend_kin": 0.52,
-        "alpha": 55.0,
+        "res_weight": 0.55,
+        "z_clip": 3.0,
+        "alpha": 80.0,
     },
     "Alfonsine": {
         "tau_v": 3.05,
@@ -89,8 +92,9 @@ STATION_INERTIA_PARAMS: Dict[str, dict] = {
         "lift_m": 0.34,
         "floodplain_start_m": 11.8,
         "floodplain_damp": 0.26,
-        "blend_kin": 0.52,
-        "alpha": 55.0,
+        "res_weight": 0.55,
+        "z_clip": 3.0,
+        "alpha": 80.0,
     },
 }
 
@@ -198,69 +202,73 @@ def _extract_single_row_features(
     idx: int,
     params: dict,
 ) -> List[float]:
-    """Costruisce il vettore di feature strettamente univariato all'indice `idx`."""
+    """
+    Costruisce il vettore di feature strettamente univariato e limitato in scala:
+    usa solo variazioni relative (d30, d1h, d2h), cinematica locale (v0, v1h, a0) e
+    indicatori di saturazione golenale limitati via tanh (nessun termine quadratico
+    non limitato che possa esplodere fuori campione su piene più rapide o più alte).
+    """
     w = vals[max(0, idx - 12) : idx + 1]
     y0, v0, a0, v1h = fit_local_kinematics(w)
 
-    def gl(lag_steps: int) -> float:
+    def gd(lag_steps: int) -> float:
         j = max(0, idx - lag_steps)
-        return float(vals[j]) if not np.isnan(vals[j]) else y0
+        prev = float(vals[j]) if not np.isnan(vals[j]) else y0
+        return y0 - prev
 
     v_pos = max(0.0, v0)
     v_neg = min(0.0, v0)
     w_recent = w[-min(9, len(w)) :]
-    wmax = float(np.nanmax(w_recent))
-    drop_max = wmax - y0
-    high_stage_ref = max(0.0, float(params.get("floodplain_start_m", 10.0)) - 1.2)
-    high_stage = max(0.0, y0 - high_stage_ref)
+    drop_max = float(np.nanmax(w_recent)) - y0
+    fp_start = float(params.get("floodplain_start_m", 10.0))
+    fp_sat = float(np.tanh(max(0.0, y0 - (fp_start - 1.0)) / 2.5))
+    stage_norm = float(np.tanh((y0 - (fp_start - 3.5)) / 4.0))
     kin_d = inertial_damped_extrapolation(y0, v0, a0, v1h, params) - y0
 
     return [
-        y0,
-        gl(2),   # -30 min
-        gl(4),   # -1 h
-        gl(5),   # -1 h 15 min
-        gl(8),   # -2 h
+        stage_norm,
+        fp_sat,
+        gd(2),   # delta 30 min
+        gd(4),   # delta 1 h
+        gd(8),   # delta 2 h
         v0,
         v1h,
-        a0,
+        float(np.clip(a0, -1.5, 1.5)),
         v_pos,
         v_neg,
-        v_pos ** 2,
-        v_pos * y0,
-        a0 * v_pos,
         drop_max,
-        high_stage ** 2,
-        v_pos * high_stage,
         float(kin_d[3]),   # +1h
         float(kin_d[7]),   # +2h
-        float(kin_d[11]),  # +3h
         float(kin_d[15]),  # +4h
-        float(kin_d[19]),  # +5h
         float(kin_d[23]),  # +6h
     ]
 
 
 FEATURE_COLS: List[str] = [
-    "y0", "y_m30", "y_m1h", "y_m1h15", "y_m2h",
+    "stage_norm", "fp_sat",
+    "d30", "d1h", "d2h",
     "v0", "v1h", "a0", "v_pos", "v_neg",
-    "v_pos_sq", "v_pos_y0", "a0_v_pos",
-    "drop_max", "high_sq", "v_high",
-    "kin_1h", "kin_2h", "kin_3h", "kin_4h", "kin_5h", "kin_6h",
+    "drop_max",
+    "kin_1h", "kin_2h", "kin_4h", "kin_6h",
 ]
 
 
-def build_univariate_dataset(series: pd.Series, params: dict) -> pd.DataFrame:
+def build_univariate_dataset(series: pd.Series, params: dict) -> Tuple[pd.DataFrame, np.ndarray]:
     vals = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
     rows: List[List[float]] = []
+    kin_rows: List[np.ndarray] = []
     valid_idx: List[int] = []
     for i in range(5, len(vals)):  # minimo 6 valori
         w = vals[max(0, i - 12) : i + 1]
         if np.isnan(vals[i]) or np.isnan(w[-6:]).sum() > 1:
             continue
         rows.append(_extract_single_row_features(vals, i, params))
+        y0, v0, a0, v1h = fit_local_kinematics(w)
+        kin_rows.append(inertial_damped_extrapolation(y0, v0, a0, v1h, params) - y0)
         valid_idx.append(i)
-    return pd.DataFrame(rows, index=series.index[valid_idx], columns=FEATURE_COLS)
+    X_df = pd.DataFrame(rows, index=series.index[valid_idx], columns=FEATURE_COLS)
+    kin_mat = np.vstack(kin_rows) if kin_rows else np.zeros((0, HORIZON_STEPS), dtype=float)
+    return X_df, kin_mat
 
 
 def _smooth_deltas(deltas: np.ndarray) -> np.ndarray:
@@ -293,9 +301,10 @@ def train_and_evaluate(
             pass
 
     bundle: dict = {
-        "schema_version": 8,
+        "schema_version": 9,
         "basin": "Fiume Senio",
         "univariate": True,
+        "residual_mode": True,
         "csv_signature": csv_signature,
         "event_files": [p.name for p in discovered_files],
         "event_names": list(events_dfs.keys()),
@@ -316,46 +325,43 @@ def train_and_evaluate(
 
     for target in TARGET_STATIONS:
         params = STATION_INERTIA_PARAMS[target]
-        blend_kin = params["blend_kin"]
-        alpha = params["alpha"]
+        res_weight = float(params.get("res_weight", 0.55))
+        z_clip = float(params.get("z_clip", 3.0))
+        alpha = float(params["alpha"])
 
         ev_data = {}
         for ev_name, df_ev in events_dfs.items():
             if target not in df_ev.columns or df_ev[target].dropna().empty:
                 continue
             s = df_ev[target]
-            X = build_univariate_dataset(s, params)
+            X, kin_mat = build_univariate_dataset(s, params)
             if X.empty:
                 continue
             Y = pd.DataFrame({h: s.shift(-h) - s for h in HORIZONS}, index=s.index).loc[X.index]
-            ev_data[ev_name] = (X, Y, s.loc[X.index])
+            ev_data[ev_name] = (X, Y, kin_mat, s.loc[X.index])
 
-        # 1. Leave-One-Event-Out Cross-Validation (solo sulla singola stazione!)
+        # 1. Leave-One-Event-Out Cross-Validation (Residual Ridge + z-score clipping)
         sq_errs = {h: [] for h in HORIZONS}
         abs_errs = {h: [] for h in HORIZONS}
         for test_ev in ev_data:
             X_tr = pd.concat([ev_data[e][0] for e in ev_data if e != test_ev])
             Y_tr = pd.concat([ev_data[e][1] for e in ev_data if e != test_ev])
-            X_te, Y_te, _ = ev_data[test_ev]
+            kin_tr = np.vstack([ev_data[e][2] for e in ev_data if e != test_ev])
+            X_te, Y_te, kin_te, _ = ev_data[test_ev]
 
             sc = StandardScaler()
-            X_tr_s = sc.fit_transform(X_tr)
-            X_te_s = sc.transform(X_te)
+            X_tr_s = np.clip(sc.fit_transform(X_tr), -z_clip, z_clip)
+            X_te_s = np.clip(sc.transform(X_te), -z_clip, z_clip)
 
-            ar_mat = np.zeros((len(X_te), HORIZON_STEPS))
+            res_mat = np.zeros((len(X_te), HORIZON_STEPS))
             for j, h in enumerate(HORIZONS):
-                m = Y_tr[h].notna().to_numpy()
+                y_res = Y_tr[h].to_numpy() - kin_tr[:, j]
+                m = ~np.isnan(y_res)
                 reg = Ridge(alpha=alpha)
-                reg.fit(X_tr_s[m], Y_tr.loc[m, h].to_numpy())
-                ar_mat[:, j] = reg.predict(X_te_s)
+                reg.fit(X_tr_s[m], y_res[m])
+                res_mat[:, j] = res_weight * reg.predict(X_te_s)
 
-            kin_mat = np.vstack(
-                [
-                    inertial_damped_extrapolation(r["y0"], r["v0"], r["a0"], r["v1h"], params) - r["y0"]
-                    for _, r in X_te.iterrows()
-                ]
-            )
-            comb = (1.0 - blend_kin) * ar_mat + blend_kin * kin_mat
+            comb = kin_te + res_mat
             sm = np.vstack([_smooth_deltas(comb[i]) for i in range(len(X_te))])
 
             for j, h in enumerate(HORIZONS):
@@ -368,17 +374,19 @@ def train_and_evaluate(
         rmse_by_h = {h: round(float(np.sqrt(np.mean(sq_errs[h]))), 3) for h in HORIZONS}
         mae_by_h = {h: round(float(np.mean(abs_errs[h])), 3) for h in HORIZONS}
 
-        # 2. Addestramento finale su tutti gli eventi storici della singola stazione
+        # 2. Addestramento finale Residual Ridge su tutti gli eventi storici della singola stazione
         X_all = pd.concat([ev_data[e][0] for e in ev_data])
         Y_all = pd.concat([ev_data[e][1] for e in ev_data])
+        kin_all = np.vstack([ev_data[e][2] for e in ev_data])
         sc_final = StandardScaler()
-        X_all_s = sc_final.fit_transform(X_all)
+        X_all_s = np.clip(sc_final.fit_transform(X_all), -z_clip, z_clip)
 
         final_models: Dict[int, Ridge] = {}
-        for h in HORIZONS:
-            m = Y_all[h].notna().to_numpy()
+        for j, h in enumerate(HORIZONS):
+            y_res = Y_all[h].to_numpy() - kin_all[:, j]
+            m = ~np.isnan(y_res)
             reg = Ridge(alpha=alpha)
-            reg.fit(X_all_s[m], Y_all.loc[m, h].to_numpy())
+            reg.fit(X_all_s[m], y_res[m])
             final_models[h] = reg
 
         bundle["targets"][target] = {
@@ -480,8 +488,9 @@ def load_model_bundle(
     if (
         bundle is None
         or not isinstance(bundle, dict)
-        or bundle.get("schema_version", 0) < 8
+        or bundle.get("schema_version", 0) < 9
         or not bundle.get("univariate", False)
+        or not bundle.get("residual_mode", False)
         or bundle.get("csv_signature") != current_sig
         or not all(t in bundle.get("targets", {}) for t in TARGET_STATIONS)
     ):
@@ -699,21 +708,25 @@ def predict_univariate_6h(
 
     pack = bundle["targets"][target_station]
     params = pack["params"]
-    blend_kin = params["blend_kin"]
+    res_weight = float(params.get("res_weight", 0.55))
+    z_clip = float(params.get("z_clip", 3.0))
 
     vals = s_reg.to_numpy(dtype=float)
     t0 = s_reg.index[-1]
     y0, v0, a0, v1h = fit_local_kinematics(vals)
 
-    feat_vec = _extract_single_row_features(vals, len(vals) - 1, params)
-    X_row = pd.DataFrame([feat_vec], columns=pack["feature_cols"])
-    X_sc = pack["scaler"].transform(X_row)
-    ar_deltas = np.array([float(pack["models"][h].predict(X_sc)[0]) for h in HORIZONS], dtype=float)
-
+    # 1. Baseline fisica: estrapolazione polinomiale smorzata con inerzia
     kin_levels = inertial_damped_extrapolation(y0, v0, a0, v1h, params)
     kin_deltas = kin_levels - y0
 
-    comb_deltas = (1.0 - blend_kin) * ar_deltas + blend_kin * kin_deltas
+    # 2. Correzione residua Ridge con feature relative/limitate e z-score clipping
+    feat_vec = _extract_single_row_features(vals, len(vals) - 1, params)
+    X_row = pd.DataFrame([feat_vec], columns=pack["feature_cols"])
+    X_sc = np.clip(pack["scaler"].transform(X_row), -z_clip, z_clip)
+    res_deltas = np.array([res_weight * float(pack["models"][h].predict(X_sc)[0]) for h in HORIZONS], dtype=float)
+
+    # Combinazione fisica + residuo appreso + smoothing Savitzky-Golay ancorato a t0
+    comb_deltas = kin_deltas + res_deltas
     sm_deltas = _smooth_deltas(comb_deltas)
     autonomous_levels = np.maximum(0.0, y0 + sm_deltas)
 

@@ -486,6 +486,33 @@ def clean_station_series(
     return s_clean, stats
 
 
+def _mask_cross_station_sensor_glitches(
+    df_event: pd.DataFrame,
+    file_report: Dict[str, dict],
+) -> None:
+    """
+    Rileva e maschera (impostandoli a NaN) eventuali blocchi prolungati di sensore
+    bloccato/starato confrontando stazioni contigue fortemente correlate.
+    In particolare, su Fusignano -> Alfonsine (lag ~1h, zero idrometrici quasi coincidenti,
+    scarto fisico normale entro ±1,5 m), uno scarto sostenuto > 2,0 m per >= 4 campioni
+    indica un malfunzionamento prolungato del sensore (es. Alfonsine bloccata a ~11,3 m
+    in Settembre 2024 prima dell'arrivo della piena).
+    """
+    if "Fusignano" not in df_event.columns or "Alfonsine" not in df_event.columns:
+        return
+    fus_lag = df_event["Fusignano"].shift(4).bfill()
+    diff = (df_event["Alfonsine"] - fus_lag).abs()
+    bad = diff > 2.0
+    if int(bad.sum()) >= 4:
+        # Espande la maschera di 3 step (±45 min) per rimuovere anche la rampa di interpolazione sul salto
+        bad_expanded = bad.rolling(window=7, center=True, min_periods=1).max().astype(bool)
+        n_masked = int(bad_expanded.sum())
+        df_event.loc[bad_expanded, "Alfonsine"] = np.nan
+        if "Alfonsine" in file_report:
+            file_report["Alfonsine"]["spikes_removed"] = int(file_report["Alfonsine"].get("spikes_removed", 0)) + n_masked
+            file_report["Alfonsine"]["remaining_missing"] = int(df_event["Alfonsine"].isna().sum())
+
+
 def load_all_events(base_dir: Path = BASE_DIR) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Dict[str, dict]]]:
     """
     Scansiona dinamicamente tutti i file storici Arpae-SIMC presenti nella cartella,
@@ -510,6 +537,7 @@ def load_all_events(base_dir: Path = BASE_DIR) -> Tuple[Dict[str, pd.DataFrame],
             file_report[st] = stats
 
         df_event = pd.DataFrame(cleaned_series).sort_index()
+        _mask_cross_station_sensor_glitches(df_event, file_report)
         cols = [c for c in ALL_STATIONS if c in df_event.columns] + [
             c for c in df_event.columns if c not in ALL_STATIONS
         ]

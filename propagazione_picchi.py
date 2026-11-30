@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
+from sklearn.isotonic import IsotonicRegression
 
 from analisi_dati import (
     BASE_DIR,
@@ -149,13 +150,110 @@ def extract_matched_waves(events_dfs: Dict[str, pd.DataFrame]) -> List[dict]:
     return waves
 
 
+def _fit_monotone_stage_curve(
+    u: str,
+    d: str,
+    lag_h: float,
+    events_dfs: Dict[str, pd.DataFrame],
+    xs_pk: List[float],
+    ys_pk: List[float],
+) -> Optional[Tuple[List[float], List[float], float, float, float]]:
+    """
+    Costruisce una curva di corrispondenza idrometrica monotona (IsotonicRegression)
+    da magra -> Soglia 1 -> Soglia 2 -> Soglia 3 -> colmo estremo combinando:
+    - i nodi per quantili dell'intera serie storica sfasata di `lag_h` (copre magre,
+      piene ordinarie e moderate senza estrapolazioni distorte da intercette elevate)
+    - i colmi Peak-to-Peak abbinati con peso maggiorato (ancora con precisione i picchi).
+    Evita completamente la formula proporzionale `ratio * x` passante per (0,0), che
+    distorceva le stazioni del Senio dotate di zero idrometrico alto (Cotignola/Fusignano/Alfonsine).
+    """
+    lag_steps = max(1, int(round(lag_h * 4.0)))
+    xs_ts: List[float] = []
+    ys_ts: List[float] = []
+    for df in events_dfs.values():
+        if u not in df.columns or d not in df.columns:
+            continue
+        aligned = pd.concat([df[u].shift(lag_steps), df[d]], axis=1).dropna()
+        if len(aligned) < 10:
+            continue
+        xs_ts.extend(aligned.iloc[:, 0].to_numpy(dtype=float).tolist())
+        ys_ts.extend(aligned.iloc[:, 1].to_numpy(dtype=float).tolist())
+
+    if len(xs_ts) < 20:
+        return None
+
+    x_ts = np.array(xs_ts, dtype=float)
+    y_ts = np.array(ys_ts, dtype=float)
+    ts_corr = float(np.corrcoef(x_ts, y_ts)[0, 1]) if (np.std(x_ts) > 1e-6 and np.std(y_ts) > 1e-6) else 0.75
+    ts_corr = max(0.0, ts_corr) if not np.isnan(ts_corr) else 0.75
+
+    # Nodi da serie storica completa (11 fasce da magra a piena)
+    qs = np.linspace(0.02, 0.96, 12)
+    edges = np.unique(np.quantile(x_ts, qs))
+    knot_x: List[float] = []
+    knot_y: List[float] = []
+    knot_w: List[float] = []
+    for i in range(len(edges) - 1):
+        lo, hi = edges[i], edges[i + 1]
+        m = (x_ts >= lo) & (x_ts <= hi)
+        if int(m.sum()) >= 5:
+            knot_x.append(float(np.median(x_ts[m])))
+            knot_y.append(float(np.quantile(y_ts[m], 0.58)))
+            knot_w.append(1.0)
+
+    # Ancoraggio ai colmi reali Peak-to-Peak
+    for xp, yp in zip(xs_pk, ys_pk):
+        knot_x.append(float(xp))
+        knot_y.append(float(yp))
+        knot_w.append(4.0)
+
+    if len(knot_x) < 2:
+        return None
+
+    order = np.argsort(knot_x)
+    kx = np.array(knot_x, dtype=float)[order]
+    ky = np.array(knot_y, dtype=float)[order]
+    kw = np.array(knot_w, dtype=float)[order]
+
+    iso = IsotonicRegression(increasing=True)
+    ky_iso = iso.fit_transform(kx, ky, sample_weight=kw)
+
+    # Compatta nodi troppo ravvicinati per avere una curva pulita e liscia
+    span = max(0.5, float(kx[-1] - kx[0]))
+    ux: List[float] = []
+    uy: List[float] = []
+    for xi, yi in zip(kx, ky_iso):
+        if not ux or (float(xi) - ux[-1]) > 0.03 * span:
+            ux.append(float(xi))
+            uy.append(float(yi))
+        else:
+            ux[-1] = 0.5 * (ux[-1] + float(xi))
+            uy[-1] = 0.5 * (uy[-1] + float(yi))
+
+    if len(ux) >= 2:
+        k_lo = max(1, len(ux) // 3)
+        slope_lo = float(np.clip((uy[k_lo] - uy[0]) / max(ux[k_lo] - ux[0], 0.1), 0.15, 3.0))
+        k_hi = max(0, len(ux) - 1 - max(1, len(ux) // 3))
+        slope_hi = float(np.clip((uy[-1] - uy[k_hi]) / max(ux[-1] - ux[k_hi], 0.1), 0.10, 2.0))
+    else:
+        slope_lo, slope_hi = 0.5, 0.5
+
+    return (
+        [round(v, 3) for v in ux],
+        [round(v, 3) for v in uy],
+        round(slope_lo, 4),
+        round(slope_hi, 4),
+        ts_corr,
+    )
+
+
 def build_propagation_model(
     events_dfs: Optional[Dict[str, pd.DataFrame]] = None,
     base_dir: Path = BASE_DIR,
 ) -> dict:
     """
-    Costruisce e salva la matrice completa delle relazioni Peak-to-Peak (ritardo medio Δt
-    e relazione di livello) per tutte le coppie causali (stazione monte -> stazione valle).
+    Costruisce e salva la matrice completa delle relazioni di propagazione (ritardo medio Δt
+    e curva idrometrica monotona da magra a piena estrema) per tutte le coppie causali.
     """
     discovered = discover_arpae_csv_files(base_dir)
     csv_sig = get_csv_signature(base_dir)
@@ -184,7 +282,7 @@ def build_propagation_model(
                 if not np.isnan(lag_h) and lag_h > 0:
                     xcorr_lags[u][d] = (float(lag_h), max(0.0, float(r_val)))
 
-    # Calibra le relazioni Peak-to-Peak per ogni coppia causale (u -> d)
+    # Calibra le relazioni per ogni coppia causale (u -> d)
     relations: Dict[str, Dict[str, dict]] = {}
     for u in ORDERED_STATIONS:
         relations[u] = {}
@@ -204,7 +302,6 @@ def build_propagation_model(
                 tu = pd.Timestamp(pu["time_utc"])
                 td = pd.Timestamp(pd_pk["time_utc"])
                 dt_h = (td - tu).total_seconds() / 3600.0
-                # Filtra solo propagazioni fisicamente causali (Δt >= 15 min e <= 14h)
                 if 0.25 <= dt_h <= 14.0:
                     dts_h.append(dt_h)
                     xs.append(float(pu["level_m"]))
@@ -224,53 +321,31 @@ def build_propagation_model(
                 lag_h = round(xcorr_lag_h, 2)
                 lag_std_h = 1.0
 
-            # Relazione di livello: regressione lineare stabilizzata + rapporto mediano su x_eff = x + x_offset
+            # Statistiche lineari di riepilogo sui picchi + curva idrometrica monotona completa
             if len(xs) >= 2:
                 x_arr = np.array(xs, dtype=float)
                 y_arr = np.array(ys, dtype=float)
                 x_eff_arr = np.maximum(x_arr + x_offset, 0.20)
                 ratio_med = float(np.median(y_arr / x_eff_arr))
-
                 if np.std(x_arr) > 0.12:
                     xm, ym = float(np.mean(x_arr)), float(np.mean(y_arr))
                     sxx = float(np.sum((x_arr - xm) ** 2))
                     sxy = float(np.sum((x_arr - xm) * (y_arr - ym)))
-                    slope_ols = sxy / (sxx + 0.15)
-                    if slope_ols <= 0.15:
-                        slope = ratio_med
-                        intercept = ratio_med * x_offset
-                        w_ols = 0.0
-                    else:
-                        slope = float(slope_ols)
-                        intercept = float(ym - slope * xm)
-                        w_ols = min(0.95, 0.55 + 0.08 * len(xs))
+                    slope = max(0.15, float(sxy / (sxx + 0.15)))
+                    intercept = float(ym - slope * xm)
                     corr = float(np.corrcoef(x_arr, y_arr)[0, 1]) if np.std(y_arr) > 1e-6 else xcorr_r
                     r_val = max(0.0, corr) if not np.isnan(corr) else xcorr_r
-                    if r_val < 0.75:
-                        w_ols = min(w_ols, 0.65)
                 else:
-                    slope, intercept, w_ols, r_val = ratio_med, ratio_med * x_offset, 0.0, xcorr_r
+                    slope, intercept, r_val = ratio_med, ratio_med * x_offset, xcorr_r
             elif len(xs) == 1:
                 x_eff_0 = max(xs[0] + x_offset, 0.20)
                 ratio_med = float(ys[0] / x_eff_0)
-                slope, intercept, w_ols, r_val = ratio_med, ratio_med * x_offset, 0.0, xcorr_r
+                slope, intercept, r_val = ratio_med, ratio_med * x_offset, xcorr_r
             else:
-                ratio_med, slope, intercept, w_ols, r_val = 1.0, 1.0, 0.0, 0.0, xcorr_r
+                ratio_med, slope, intercept, r_val = 1.0, 1.0, 0.0, xcorr_r
 
-            if len(xs) >= 2:
-                preds = [
-                    max(
-                        0.0,
-                        w_ols * (intercept + slope * xv)
-                        + (1.0 - w_ols) * (ratio_med * max(0.20, xv + x_offset)),
-                    )
-                    for xv in xs
-                ]
-                mae_m = round(float(np.mean(np.abs(np.array(preds) - np.array(ys)))), 2)
-            else:
-                mae_m = 0.50
-
-            relations[u][d] = {
+            curve_pack = _fit_monotone_stage_curve(u, d, lag_h, events_dfs, xs, ys)
+            rel_entry: dict = {
                 "n_waves": len(xs),
                 "lag_hours": round(lag_h, 2),
                 "lag_minutes": int(round(lag_h * 60)),
@@ -279,10 +354,27 @@ def build_propagation_model(
                 "intercept": round(intercept, 4),
                 "ratio_median": round(ratio_med, 4),
                 "x_offset": round(x_offset, 3),
-                "w_ols": round(w_ols, 3),
-                "corr": round(max(r_val, 0.35 * xcorr_r), 3),
-                "mae_m": mae_m,
+                "w_ols": 1.0,
             }
+            if curve_pack is not None:
+                ux, uy, slope_lo, slope_hi, ts_corr = curve_pack
+                rel_entry["curve_x"] = ux
+                rel_entry["curve_y"] = uy
+                rel_entry["slope_lo"] = slope_lo
+                rel_entry["slope_hi"] = slope_hi
+                eff_r = round(0.55 * max(r_val, 0.35 * xcorr_r) + 0.45 * ts_corr, 3)
+            else:
+                eff_r = round(max(r_val, 0.35 * xcorr_r), 3)
+
+            if len(xs) >= 2:
+                preds = [_predict_pair_level(rel_entry, xv) for xv in xs]
+                mae_m = round(float(np.mean(np.abs(np.array(preds) - np.array(ys)))), 2)
+            else:
+                mae_m = 0.50
+
+            rel_entry["corr"] = eff_r
+            rel_entry["mae_m"] = mae_m
+            relations[u][d] = rel_entry
 
     main_peaks_by_event: Dict[str, Dict[str, dict]] = {}
     for w in waves:
@@ -290,7 +382,7 @@ def build_propagation_model(
             main_peaks_by_event[w["evento"]] = w["peaks"]
 
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "basin": "Fiume Senio",
         "csv_signature": csv_sig,
         "event_files": [p.name for p in discovered],
@@ -324,7 +416,7 @@ def load_propagation_model(
         try:
             data = json.loads(cache_path.read_text(encoding="utf-8"))
             if (
-                data.get("schema_version", 0) >= 2
+                data.get("schema_version", 0) >= 3
                 and data.get("stations_order") == ORDERED_STATIONS
                 and data.get("csv_signature") == current_sig
             ):
@@ -374,11 +466,15 @@ def parse_peak_time_input(raw_str: str, ref_date: Optional[pd.Timestamp] = None)
 
 
 def _predict_pair_level(rel: dict, level_u: float) -> float:
-    w_ols = float(rel["w_ols"])
-    x_offset = float(rel.get("x_offset", 0.0))
-    y_ols = float(rel["intercept"]) + float(rel["slope"]) * level_u
-    y_rat = float(rel["ratio_median"]) * max(0.20, level_u + x_offset)
-    return max(0.0, w_ols * y_ols + (1.0 - w_ols) * y_rat)
+    ux = rel.get("curve_x")
+    uy = rel.get("curve_y")
+    if ux and uy and len(ux) >= 2:
+        if level_u <= ux[0]:
+            return max(0.0, float(uy[0]) + float(rel.get("slope_lo", 0.5)) * (level_u - float(ux[0])))
+        if level_u >= ux[-1]:
+            return max(0.0, float(uy[-1]) + float(rel.get("slope_hi", 0.4)) * (level_u - float(ux[-1])))
+        return max(0.0, float(np.interp(level_u, ux, uy)))
+    return max(0.0, float(rel["intercept"]) + float(rel["slope"]) * level_u)
 
 
 def propagate_peaks(
