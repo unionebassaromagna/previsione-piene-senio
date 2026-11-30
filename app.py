@@ -626,6 +626,7 @@ def parse_propagation_editor(df_edit: pd.DataFrame) -> Tuple[Dict[str, dict], Li
                 ref_date = ts_try
                 break
 
+    last_valid_ts: Optional[pd.Timestamp] = None
     for _, row in df_edit.iterrows():
         st_name = str(row.get("Stazione", "")).strip()
         if st_name not in ORDERED_STATIONS:
@@ -649,6 +650,14 @@ def parse_propagation_editor(df_edit: pd.DataFrame) -> Tuple[Dict[str, dict], Li
         t_val, t_inv = parse_peak_time_input(raw_t, ref_date=ref_date)
         if t_inv:
             warnings_list.append(f"{st_name}: orario non valido '{str(raw_t).strip()}'")
+        elif t_val is not None:
+            raw_t_s = str(raw_t or "").strip()
+            # Se l'utente inserisce solo 'HH:MM' a cavallo della mezzanotte (es. 22:30 -> 00:15),
+            # avanza automaticamente al giorno successivo rispetto alla stazione a monte.
+            if last_valid_ts is not None and ("/" not in raw_t_s and "-" not in raw_t_s):
+                if t_val < last_valid_ts - pd.Timedelta(hours=2):
+                    t_val = t_val + pd.Timedelta(days=1)
+            last_valid_ts = t_val
 
         observed[st_name] = {"level_m": lvl_val, "time": t_val}
 

@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import nnls
 from scipy.signal import find_peaks
 from sklearn.isotonic import IsotonicRegression
 
@@ -247,13 +248,68 @@ def _fit_monotone_stage_curve(
     )
 
 
+def _compute_additive_reach_lags_minutes(
+    waves: List[dict],
+    xcorr_lags: Dict[str, Dict[str, Tuple[float, float]]],
+) -> Dict[Tuple[str, str], int]:
+    """
+    Calibra i tempi di propagazione (in minuti, arrotondati ai 5 min) per ciascuna tratta
+    adiacente tramite minimi quadrati non negativi (NNLS) su tutte le mediane storiche
+    Peak-to-Peak (coppie dirette e multi-tratta).
+    Garantisce rigorosa additività lungo l'asta fluviale:
+        lag(A -> C) == lag(A -> B) + lag(B -> C)
+    eliminando contraddizioni di orario quando si inseriscono più stazioni a monte.
+    """
+    n_st = len(ORDERED_STATIONS)
+    adj_pairs = list(zip(ORDERED_STATIONS[:-1], ORDERED_STATIONS[1:]))
+    A_rows: List[np.ndarray] = []
+    b_vals: List[float] = []
+
+    for i in range(n_st):
+        for j in range(i + 1, n_st):
+            u, d = ORDERED_STATIONS[i], ORDERED_STATIONS[j]
+            dts_m: List[float] = []
+            for w in waves:
+                pu = w["peaks"].get(u)
+                pd_pk = w["peaks"].get(d)
+                if pu is None or pd_pk is None or pu["truncated"] or pd_pk["truncated"]:
+                    continue
+                dt_m = (pd.Timestamp(pd_pk["time_utc"]) - pd.Timestamp(pu["time_utc"])).total_seconds() / 60.0
+                if 15.0 <= dt_m <= 840.0:
+                    dts_m.append(dt_m)
+
+            if dts_m:
+                target_m = float(np.median(dts_m))
+                weight = 1.0 / ((j - i) ** 0.5)
+            elif d in xcorr_lags.get(u, {}):
+                target_m = float(xcorr_lags[u][d][0]) * 60.0
+                weight = 0.4 / ((j - i) ** 0.5)
+            else:
+                continue
+
+            row = np.zeros(n_st - 1, dtype=float)
+            row[i:j] = 1.0
+            A_rows.append(row * weight)
+            b_vals.append(target_m * weight)
+
+    if not A_rows:
+        return {pair: 90 for pair in adj_pairs}
+
+    x_opt, _ = nnls(np.vstack(A_rows), np.array(b_vals, dtype=float))
+    reach_min: Dict[Tuple[str, str], int] = {}
+    for k, pair in enumerate(adj_pairs):
+        val_m = max(15, int(round(float(x_opt[k]) / 5.0) * 5))
+        reach_min[pair] = val_m
+    return reach_min
+
+
 def build_propagation_model(
     events_dfs: Optional[Dict[str, pd.DataFrame]] = None,
     base_dir: Path = BASE_DIR,
 ) -> dict:
     """
-    Costruisce e salva la matrice completa delle relazioni di propagazione (ritardo medio Δt
-    e curva idrometrica monotona da magra a piena estrema) per tutte le coppie causali.
+    Costruisce e salva la matrice completa delle relazioni di propagazione (tempi Δt
+    additivi coerenti lungo l'asta fluviale e curva idrometrica monotona da magra a piena).
     """
     discovered = discover_arpae_csv_files(base_dir)
     csv_sig = get_csv_signature(base_dir)
@@ -282,12 +338,17 @@ def build_propagation_model(
                 if not np.isnan(lag_h) and lag_h > 0:
                     xcorr_lags[u][d] = (float(lag_h), max(0.0, float(r_val)))
 
+    # Tempi di propagazione additivi coerenti lungo tutta la catena monte -> valle
+    reach_lags_min = _compute_additive_reach_lags_minutes(waves, xcorr_lags)
+
     # Calibra le relazioni per ogni coppia causale (u -> d)
     relations: Dict[str, Dict[str, dict]] = {}
     for u in ORDERED_STATIONS:
         relations[u] = {}
         x_offset = STATION_ZERO_OFFSET.get(u, 0.0)
+        idx_u = ORDERED_STATIONS.index(u)
         for d in DOWNSTREAM_MAP[u]:
+            idx_d = ORDERED_STATIONS.index(d)
             dts_h: List[float] = []
             xs: List[float] = []
             ys: List[float] = []
@@ -309,17 +370,14 @@ def build_propagation_model(
 
             xcorr_lag_h, xcorr_r = xcorr_lags.get(u, {}).get(d, (1.5, 0.75))
 
-            if len(dts_h) >= 2:
-                lag_med = float(np.median(dts_h))
-                lag_mean = float(np.mean(dts_h))
-                lag_h = round(0.60 * lag_med + 0.40 * lag_mean, 2)
-                lag_std_h = round(float(np.std(dts_h)), 2)
-            elif len(dts_h) == 1:
-                lag_h = round(0.5 * dts_h[0] + 0.5 * xcorr_lag_h, 2)
-                lag_std_h = 0.75
-            else:
-                lag_h = round(xcorr_lag_h, 2)
-                lag_std_h = 1.0
+            lag_minutes = int(
+                sum(
+                    reach_lags_min[(ORDERED_STATIONS[k], ORDERED_STATIONS[k + 1])]
+                    for k in range(idx_u, idx_d)
+                )
+            )
+            lag_h = round(lag_minutes / 60.0, 2)
+            lag_std_h = round(float(np.std(dts_h)), 2) if len(dts_h) >= 2 else 0.75
 
             # Statistiche lineari di riepilogo sui picchi + curva idrometrica monotona completa
             if len(xs) >= 2:
@@ -348,7 +406,7 @@ def build_propagation_model(
             rel_entry: dict = {
                 "n_waves": len(xs),
                 "lag_hours": round(lag_h, 2),
-                "lag_minutes": int(round(lag_h * 60)),
+                "lag_minutes": lag_minutes,
                 "lag_std_hours": lag_std_h,
                 "slope": round(slope, 4),
                 "intercept": round(intercept, 4),
@@ -382,7 +440,7 @@ def build_propagation_model(
             main_peaks_by_event[w["evento"]] = w["peaks"]
 
     payload = {
-        "schema_version": 3,
+        "schema_version": 4,
         "basin": "Fiume Senio",
         "csv_signature": csv_sig,
         "event_files": [p.name for p in discovered],
@@ -390,6 +448,7 @@ def build_propagation_model(
         "n_events": len(events_dfs),
         "n_waves_matched": len(waves),
         "stations_order": ORDERED_STATIONS,
+        "reach_lags_minutes": {f"{u} -> {d}": m for (u, d), m in reach_lags_min.items()},
         "waves": waves,
         "main_peaks_by_event": main_peaks_by_event,
         "relations": relations,
@@ -416,7 +475,7 @@ def load_propagation_model(
         try:
             data = json.loads(cache_path.read_text(encoding="utf-8"))
             if (
-                data.get("schema_version", 0) >= 3
+                data.get("schema_version", 0) >= 4
                 and data.get("stations_order") == ORDERED_STATIONS
                 and data.get("csv_signature") == current_sig
             ):

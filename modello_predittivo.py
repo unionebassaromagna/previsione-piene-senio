@@ -557,7 +557,8 @@ def apply_upstream_peak_constraint(
     auto_w, auto_reason = compute_auto_upstream_weight(upstream_target, n_local_obs=n_local_obs)
     w = auto_w if upstream_weight is None else float(np.clip(upstream_weight, 0.0, 1.0))
 
-    auto_pk_idx = int(np.argmax(base_levels))
+    auto_max = float(np.max(base_levels))
+    auto_pk_idx = int(np.argmax(base_levels >= auto_max - 0.01))
     auto_T = float(DT_HOURS[auto_pk_idx])
     auto_pk_val = float(base_levels[auto_pk_idx])
     v_eff = 0.60 * v0 + 0.40 * v1h
@@ -765,14 +766,18 @@ def predict_univariate_6h(
         index=pd.DatetimeIndex(future_times, name="timestamp"),
     )
 
-    peak_idx = int(np.argmax(pred_levels))
+    # Su colmi piatti seleziona il primo istante che raggiunge il picco entro 1 cm
+    # (evita slittamenti artificiali di +45/+90 min sul plateau finale per differenze di pochi mm)
+    pred_max = float(np.max(pred_levels))
+    peak_idx = int(np.argmax(pred_levels >= pred_max - 0.01))
     peak_val = float(pred_levels[peak_idx])
     peak_time = future_times[peak_idx]
     peak_hw = float(hw_arr[peak_idx])
     peak_min = float(band_min[peak_idx])
     peak_max = float(band_max[peak_idx])
 
-    auto_pk_idx = int(np.argmax(autonomous_levels))
+    auto_max = float(np.max(autonomous_levels))
+    auto_pk_idx = int(np.argmax(autonomous_levels >= auto_max - 0.01))
     auto_pk_val = float(autonomous_levels[auto_pk_idx])
 
     parab_pk_idx = int(np.argmax(parab_levels))
