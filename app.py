@@ -1701,9 +1701,15 @@ with tab_single:
                 if prop_est_for_target.get("time") is not None
                 else "orario non specificato"
             )
+            last_obs_t0 = (
+                obs_series.index.max()
+                if obs_series is not None and not obs_series.empty
+                else None
+            )
             auto_w_float, auto_w_reason = compute_auto_upstream_weight(
                 prop_est_for_target,
                 n_local_obs=max(MIN_VALID_POINTS, n_valid),
+                t0=last_obs_t0,
             )
             auto_w_pct = int(round(auto_w_float * 100))
 

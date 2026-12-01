@@ -124,8 +124,10 @@ BAND_HALFWIDTH_BY_H: Dict[int, float] = compute_confidence_band_halfwidths()
 def fit_local_kinematics(values: np.ndarray) -> Tuple[float, float, float, float]:
     """
     Stima livello corrente y0, derivata prima v0 (m/h), derivata seconda a0 (m/h²)
-    e velocità dell'ultima ora v1h (m/h) tramite regressione quadratica locale
-    sugli ultimi 6–9 campioni validi (1,5–2 ore a passo 15 minuti).
+    e velocità dell'ultima ora v1h (m/h) sugli ultimi 4–9 campioni validi (1–2 ore).
+    Usa regolarizzazione di Tikhonov sulla curvatura a0 (più forte su 5–6 campioni)
+    e raccordo progressivo lineare → quadratico da n=4 a n=8 per evitare salti
+    bruschi quando l'utente aggiunge righe in tabella.
     """
     w = values[~np.isnan(values)]
     if len(w) < 2:
@@ -138,11 +140,18 @@ def fit_local_kinematics(values: np.ndarray) -> Tuple[float, float, float, float
 
     if n >= 5:
         weights = np.linspace(0.65, 1.35, n)
-        W = np.diag(weights)
         A = np.column_stack([np.ones(n), tau, 0.5 * (tau ** 2)])
-        coeffs, *_ = np.linalg.lstsq(W @ A, W @ w, rcond=None)
-        v0 = float(coeffs[1])
-        a0 = float(coeffs[2])
+        Aw = A * weights[:, None]
+        bw = w * weights
+        lam_eff = 0.22 * ((9.0 / n) ** 2)
+        reg = np.diag([0.0, 0.0, lam_eff])
+        coeffs = np.linalg.solve(Aw.T @ Aw + reg, Aw.T @ bw)
+        v_quad = float(coeffs[1])
+        a_quad = float(coeffs[2])
+        blend = float(np.clip((n - 4) / 4.0, 0.0, 1.0))
+        v_lin = float(np.polyfit(tau, w, 1)[0])
+        v0 = blend * v_quad + (1.0 - blend) * v_lin
+        a0 = blend * a_quad
     else:
         v0 = float(np.polyfit(tau, w, 1)[0])
         a0 = 0.0
@@ -173,9 +182,11 @@ def inertial_damped_extrapolation(
     params: dict,
 ) -> np.ndarray:
     """
-    Estrapolazione polinomiale smorzata con inerzia corretta sulla derivata prima:
-    - Ritarda la frenata della velocità di salita (delay_h ≈ 0,9-1,0 h = ~4 step)
-    - Rallenta il decadimento della derivata prima e aggiunge impulso inerziale dolce (tanh)
+    Estrapolazione polinomiale smorzata con inerzia adattiva alla fase dell'onda:
+    - Sulla rampa di salita sostenuta mantiene inerzia idrologica proporzionale a v_eff
+    - Quando l'onda sta decelerando vicino al colmo (a0 < 0 relativo a v_eff), riduce
+      progressivamente ritardo di frenata e spinta inerziale (crest_gate) così il picco
+      previsto converge sul colmo reale anziché slittare in avanti
     - Applica attenuazione di laminazione golenale ai livelli elevati
     - Dopo il colmo raccorda in un esaurimento idrologico realistico.
     """
@@ -183,13 +194,30 @@ def inertial_damped_extrapolation(
     v_eff = 0.60 * v0 + 0.40 * v1h
 
     if v_eff > 0.03:
+        # Gate di prossimità al colmo: spegne la spinta inerziale quando l'onda frena (a0 < 0)
+        decel_idx = max(0.0, -a0) / max(v_eff, 0.04)
+        dec_gate = 1.0 / (1.0 + (2.0 * decel_idx) ** 2)
+
+        # Accoppiamento velocità-orizzonte: rampe ripide sostengono inerzia più lunga,
+        # salite quasi esaurite vicino al colmo chiudono più rapidamente
+        speed_scale = float(np.clip((v_eff / 0.10) ** 0.35, 0.60, 1.45))
+        crest_gate = dec_gate * float(np.clip(speed_scale, 0.60, 1.25))
+
         rise_strength = float(np.tanh(v_eff / 0.55))
-        t_dec = np.maximum(0.0, dt - params["delay_h"])
+        delay_eff = params["delay_h"] * crest_gate
+        t_dec = np.maximum(0.0, dt - delay_eff)
         floodplain_damp = 1.0 + params["floodplain_damp"] * max(0.0, y0 - params["floodplain_start_m"])
-        a_close = -(params["c_close"] * floodplain_damp) * v_eff + 0.30 * min(0.0, a0)
+        c_close_eff = (params["c_close"] * floodplain_damp) / speed_scale
+        a_close = -c_close_eff * v_eff + 0.65 * min(0.0, a0)
         a_pos = 0.16 * max(0.0, min(a0, 0.8)) * np.exp(-dt / 1.2)
 
-        v_boost = (params["lift_m"] / 2.1) * rise_strength * np.exp(-((dt - 1.35) ** 2) / (2.0 * (1.05 ** 2)))
+        boost_center = 0.55 + 0.80 * float(np.clip(crest_gate, 0.0, 1.25))
+        v_boost = (
+            (params["lift_m"] / 2.1)
+            * float(np.clip(crest_gate, 0.0, 1.15))
+            * rise_strength
+            * np.exp(-((dt - boost_center) ** 2) / (2.0 * (1.05 ** 2)))
+        )
         v_t = (v_eff + a_pos * np.minimum(dt, 1.0) + a_close * t_dec) * np.exp(-dt / params["tau_v"]) + v_boost
 
         rec_cap = -max(0.14, 0.048 * y0)
@@ -306,7 +334,7 @@ def train_and_evaluate(
             pass
 
     bundle: dict = {
-        "schema_version": 10,
+        "schema_version": 11,
         "basin": "Fiume Senio",
         "univariate": True,
         "residual_mode": True,
@@ -411,7 +439,7 @@ def train_and_evaluate(
             s = df_ev[target]
             pk_ts = s.idxmax()
             pk_val = float(s.max())
-            for lead_h in (3, 2):
+            for lead_h in (4, 2, 1):
                 t0 = pk_ts - pd.Timedelta(hours=lead_h)
                 win = s.loc[t0 - pd.Timedelta(hours=2.5) : t0].dropna()
                 if len(win) < 6 or t0 not in s.index or pd.isna(s.loc[t0]):
@@ -496,7 +524,7 @@ def load_model_bundle(
     if (
         bundle is None
         or not isinstance(bundle, dict)
-        or bundle.get("schema_version", 0) < 10
+        or bundle.get("schema_version", 0) < 11
         or bundle.get("horizon_hours") != HORIZON_HOURS
         or not bundle.get("univariate", False)
         or not bundle.get("residual_mode", False)
@@ -512,34 +540,53 @@ def load_model_bundle(
 def compute_auto_upstream_weight(
     upstream_target: dict,
     n_local_obs: int = 8,
+    t0: Optional[pd.Timestamp] = None,
 ) -> Tuple[float, str]:
     """
-    Calcola il peso automatico idrologico w ∈ [0.25, 0.75] (arrotondato a passi del 5%)
+    Calcola il peso automatico idrologico w ∈ [0.30, 0.85] (arrotondato a passi del 5%)
     da assegnare alla stima di Propagazione Monte-Valle rispetto al modello univariato locale.
+    Il peso è guidato principalmente dalla distanza temporale dal picco stimato a monte:
+    - Picco lontano (>= 3-4h): prevale la rete di monte (70-85%), perché il singolo
+      idrometro di valle non vede ancora il volume d'onda in arrivo dalla collina.
+    - Avvicinamento (1-3h): transizione fluida (50-70%).
+    - Picco imminente (<= 1h): prevale progressivamente la misura locale (30-45%).
     """
     eff_lag_h = upstream_target.get("eff_lag_hours")
     eff_corr = upstream_target.get("eff_corr")
     eff_mae_m = upstream_target.get("eff_mae_m")
+    raw_t_up = upstream_target.get("time")
 
     lag_h = 3.5 if eff_lag_h is None else max(0.0, float(eff_lag_h))
     corr = 0.90 if eff_corr is None else float(np.clip(eff_corr, 0.40, 1.0))
     mae_m = 0.30 if eff_mae_m is None else max(0.05, float(eff_mae_m))
 
-    s_prox = float(np.exp(-lag_h / 7.5))
+    s_prox = float(np.exp(-lag_h / 9.0))
     s_corr = corr ** 2
-    s_mae = 1.0 / (1.0 + mae_m / 0.45)
+    s_mae = 1.0 / (1.0 + mae_m / 0.50)
+    q_up = 0.35 * s_prox + 0.35 * s_corr + 0.30 * s_mae
 
-    w_up = 0.25 + 0.45 * (0.45 * s_prox + 0.30 * s_corr + 0.25 * s_mae)
+    lead_h: Optional[float] = None
+    if t0 is not None and raw_t_up is not None:
+        lead_h = (pd.Timestamp(raw_t_up) - pd.Timestamp(t0)).total_seconds() / 3600.0
 
-    n_eff = max(4, int(n_local_obs))
-    adj_local = 0.06 - 0.14 * float(np.clip((n_eff - 4) / 8.0, 0.0, 1.0))
+    if lead_h is not None:
+        far_frac = float(np.clip((lead_h - 0.5) / 4.0, 0.0, 1.0))
+        w_base = (0.28 + 0.44 * far_frac) + 0.14 * q_up
+        n_eff = max(4, int(n_local_obs))
+        # Bonus alla serie locale solo quando il colmo è ormai vicino (< 2h)
+        near_local_adj = (1.0 - far_frac) * (-0.06 * float(np.clip((n_eff - 4) / 8.0, 0.0, 1.0)))
+        w_raw = float(np.clip(w_base + near_local_adj, 0.30, 0.85))
+        w_rounded = round(w_raw * 20.0) / 20.0
+        lead_it = f"{max(0.0, lead_h):.1f}".replace(".", ",")
+        corr_it = f"{corr:.2f}".replace(".", ",")
+        reason = f"picco tra ~{lead_it}h, r={corr_it}"
+    else:
+        w_raw = float(np.clip(0.35 + 0.40 * q_up, 0.35, 0.75))
+        w_rounded = round(w_raw * 20.0) / 20.0
+        lag_it = f"{lag_h:.1f}".replace(".", ",")
+        corr_it = f"{corr:.2f}".replace(".", ",")
+        reason = f"Δt≈{lag_it}h, r={corr_it}"
 
-    w_raw = float(np.clip(w_up + adj_local, 0.25, 0.75))
-    w_rounded = round(w_raw * 20.0) / 20.0
-
-    lag_it = f"{lag_h:.1f}".replace(".", ",")
-    corr_it = f"{corr:.2f}".replace(".", ",")
-    reason = f"Δt≈{lag_it}h, r={corr_it}, {n_eff} misure locali"
     return float(w_rounded), reason
 
 
@@ -563,7 +610,9 @@ def apply_upstream_peak_constraint(
         pd.Timestamp(raw_t_target) if raw_t_target is not None else None
     )
 
-    auto_w, auto_reason = compute_auto_upstream_weight(upstream_target, n_local_obs=n_local_obs)
+    auto_w, auto_reason = compute_auto_upstream_weight(
+        upstream_target, n_local_obs=n_local_obs, t0=t0
+    )
     w = auto_w if upstream_weight is None else float(np.clip(upstream_weight, 0.0, 1.0))
 
     auto_max = float(np.max(base_levels))
