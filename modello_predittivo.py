@@ -1,6 +1,6 @@
 """
 modello_predittivo.py
-Motore di calcolo UNIVARIATO a 6 ore (24 passi da 15 minuti) per la previsione
+Motore di calcolo UNIVARIATO a 10 ore (40 passi da 15 minuti) per la previsione
 del livello idrometrico e del picco di piena sul Fiume Senio
 (Ponte Felisio, Cotignola, Fusignano, Alfonsine).
 
@@ -8,14 +8,14 @@ Caratteristiche:
 - Input rigorosamente UNIVARIATO: utilizza ESCLUSIVAMENTE i valori recenti
   (minimo 4 valori, consigliati 6-12 a passo 15 min) della singola stazione selezionata.
   Nessuna dipendenza da stazioni di monte in fase di previsione autonoma.
-- Architettura ibrida univariata:
-  1. Estrapolazione polinomiale smorzata con inerzia maggiorata sulla velocità di salita
+- Architettura ibrida univariata (Residual Ridge):
+  1. Estrapolazione polinomiale smorzata con inerzia sulla velocità di salita
      (derivata prima dH/dt), calibrata sui colmi reali del Fiume Senio.
-  2. Modello autoregressivo non lineare (NAR Ridge) addestrato unicamente sulle serie
-     storiche della singola stazione nei file Arpae-SIMC del Senio (con ricampionamento
+  2. Correzione residua Ridge con feature relative/limitate e z-score clipping
+     addestrata sulle serie storiche della singola stazione (con ricampionamento
      a 15 minuti per Ponte Felisio) e attenuazione golenale ai livelli elevati.
-- Banda di confidenza stretta e leggibile: da ±0,08 m (+15m) a ±0,25 m (+2 ore)
-  fino a ±0,45 m (+6 ore).
+- Banda di confidenza progressiva e leggibile: da ±0,08 m (+15m) a ±0,25 m (+2 ore),
+  ±0,45 m (+6 ore) fino a ±0,65 m (+10 ore).
 """
 
 from __future__ import annotations
@@ -45,8 +45,8 @@ MODEL_PATH = BASE_DIR / "modelli_senio_univariato.joblib"
 METRICS_PATH = BASE_DIR / "metriche_univariato.json"
 
 STEP_MINUTES = 15
-HORIZON_HOURS = 6
-HORIZON_STEPS = HORIZON_HOURS * 4  # 24 passi da 15 minuti
+HORIZON_HOURS = 10
+HORIZON_STEPS = HORIZON_HOURS * 4  # 40 passi da 15 minuti
 HORIZONS: List[int] = list(range(1, HORIZON_STEPS + 1))
 DT_HOURS = np.arange(1, HORIZON_STEPS + 1, dtype=float) * (STEP_MINUTES / 60.0)
 
@@ -101,16 +101,19 @@ STATION_INERTIA_PARAMS: Dict[str, dict] = {
 
 def compute_confidence_band_halfwidths() -> Dict[int, float]:
     """
-    Banda di confidenza stretta e leggibile per uso operativo:
-    - +15 min (step 1) → +2 ore (step 8): da ±0,08 m a ±0,25 m
-    - +2 ore (step 8)  → +6 ore (step 24): da ±0,25 m a ±0,45 m
+    Banda di confidenza progressiva e leggibile per uso operativo fino a 10 ore:
+    - +15 min (step 1)  → +2 ore (step 8):  da ±0,08 m a ±0,25 m
+    - +2 ore (step 8)   → +6 ore (step 24): da ±0,25 m a ±0,45 m
+    - +6 ore (step 24)  → +10 ore (step 40): da ±0,45 m a ±0,65 m
     """
     hw: Dict[int, float] = {}
     for h in HORIZONS:
         if h <= 8:
             val = 0.08 + (0.25 - 0.08) * ((h - 1) / 7.0)
-        else:
+        elif h <= 24:
             val = 0.25 + (0.45 - 0.25) * ((h - 8) / 16.0)
+        else:
+            val = 0.45 + (0.65 - 0.45) * ((h - 24) / 16.0)
         hw[h] = round(float(val), 2)
     return hw
 
@@ -192,7 +195,7 @@ def inertial_damped_extrapolation(
         rec_cap = -max(0.14, 0.048 * y0)
         v_t = np.maximum(rec_cap, v_t)
     else:
-        v_t = v_eff * np.exp(-dt / 3.0) + 0.10 * float(np.clip(a0, -0.3, 0.3)) * dt * np.exp(-dt / 1.6)
+        v_t = v_eff * np.exp(-dt / 3.5) + 0.10 * float(np.clip(a0, -0.3, 0.3)) * dt * np.exp(-dt / 1.6)
 
     return np.maximum(0.0, y0 + np.cumsum(v_t * 0.25))
 
@@ -241,6 +244,8 @@ def _extract_single_row_features(
         float(kin_d[7]),   # +2h
         float(kin_d[15]),  # +4h
         float(kin_d[23]),  # +6h
+        float(kin_d[31]),  # +8h
+        float(kin_d[39]),  # +10h
     ]
 
 
@@ -249,7 +254,7 @@ FEATURE_COLS: List[str] = [
     "d30", "d1h", "d2h",
     "v0", "v1h", "a0", "v_pos", "v_neg",
     "drop_max",
-    "kin_1h", "kin_2h", "kin_4h", "kin_6h",
+    "kin_1h", "kin_2h", "kin_4h", "kin_6h", "kin_8h", "kin_10h",
 ]
 
 
@@ -301,7 +306,7 @@ def train_and_evaluate(
             pass
 
     bundle: dict = {
-        "schema_version": 9,
+        "schema_version": 10,
         "basin": "Fiume Senio",
         "univariate": True,
         "residual_mode": True,
@@ -411,7 +416,7 @@ def train_and_evaluate(
                 win = s.loc[t0 - pd.Timedelta(hours=2.5) : t0].dropna()
                 if len(win) < 6 or t0 not in s.index or pd.isna(s.loc[t0]):
                     continue
-                fc, sm_info = predict_univariate_6h(bundle, target, win)
+                fc, sm_info = predict_univariate_10h(bundle, target, win)
                 err_m = round(sm_info["forecast_peak_m"] - pk_val, 2)
                 dt_min = int(round((sm_info["forecast_peak_time"] - pk_ts).total_seconds() / 60.0))
                 calibration_rows.append(
@@ -439,8 +444,11 @@ def train_and_evaluate(
             "rmse_3h": rmse_by_h[12],
             "rmse_4h": rmse_by_h[16],
             "rmse_6h": rmse_by_h[24],
+            "rmse_8h": rmse_by_h[32],
+            "rmse_10h": rmse_by_h[40],
             "mae_2h": mae_by_h[8],
             "mae_6h": mae_by_h[24],
+            "mae_10h": mae_by_h[40],
             "mean_lift_vs_parabola_m": round(float(np.mean([r["delta_vs_parabola_m"] for r in calibration_rows])), 2)
             if calibration_rows
             else 0.0,
@@ -488,7 +496,8 @@ def load_model_bundle(
     if (
         bundle is None
         or not isinstance(bundle, dict)
-        or bundle.get("schema_version", 0) < 9
+        or bundle.get("schema_version", 0) < 10
+        or bundle.get("horizon_hours") != HORIZON_HOURS
         or not bundle.get("univariate", False)
         or not bundle.get("residual_mode", False)
         or bundle.get("csv_signature") != current_sig
@@ -569,7 +578,7 @@ def apply_upstream_peak_constraint(
 
     if t_up is not None:
         dt_h = (t_up - t0).total_seconds() / 3600.0
-        if 0.25 <= dt_h <= 12.0:
+        if 0.25 <= dt_h <= 16.0:
             T_up = float(dt_h)
             time_constrained = True
             plot_target_time = t_up
@@ -616,6 +625,7 @@ def apply_upstream_peak_constraint(
             "target_time_raw": t_up,
             "target_time_plot": plot_target_time,
             "time_constrained": bool(time_constrained),
+            "beyond_horizon": False,
             "beyond_6h": False,
             "target_lead_min": int(round(auto_T * 60.0)),
             "stato": upstream_target.get("stato", "Stimato"),
@@ -627,17 +637,20 @@ def apply_upstream_peak_constraint(
     y_fused = w * y_up + (1.0 - w) * auto_pk_val
     T_fused = (w * T_up + (1.0 - w) * auto_T) if time_constrained else auto_T
 
-    # Calcolo tasso di esaurimento post-picco realistico per il Fiume Senio
+    # Esaurimento idrologico post-picco C¹ con decadimento esponenziale (evita crolli lineari su 10h)
     rem_h = max(0.5, float(HORIZON_HOURS) - auto_T)
     base_drop_rate = max(0.0, float(base_levels[auto_pk_idx] - base_levels[-1])) / rem_h
-    r_phys = max(0.18, 0.048 * max(y_fused, y0))
-    r_max = float(np.clip(0.5 * base_drop_rate + 0.5 * r_phys, 0.16, max(0.35, 0.06 * max(y_fused, y0))))
+    r_phys = max(0.16, 0.042 * max(y_fused, y0))
+    r_max = float(np.clip(0.5 * base_drop_rate + 0.5 * r_phys, 0.14, max(0.32, 0.055 * max(y_fused, y0))))
     tau_r = 1.15
+    tau_d = 7.50
+    tau_c = (tau_r * tau_d) / (tau_r + tau_d)
 
     if T_fused <= 0.0:
         s = DT_HOURS
         v_start = min(0.0, v_eff)
-        y_guide = y0 + v_start * tau_r * (1.0 - np.exp(-s / tau_r)) - r_max * (s - tau_r * (1.0 - np.exp(-s / tau_r)))
+        rec_int = tau_d * (1.0 - np.exp(-s / tau_d)) - tau_c * (1.0 - np.exp(-s / tau_c))
+        y_guide = y0 + v_start * tau_r * (1.0 - np.exp(-s / tau_r)) - r_max * rec_int
     else:
         dy = y_fused - y0
         if dy >= 0.0:
@@ -652,7 +665,8 @@ def apply_upstream_peak_constraint(
         y_rise = h00 * y0 + h10 * (T_fused * v_init) + h01 * y_fused
 
         s = np.maximum(0.0, DT_HOURS - T_fused)
-        y_rec = y_fused - r_max * (s - tau_r * (1.0 - np.exp(-s / tau_r)))
+        rec_int = tau_d * (1.0 - np.exp(-s / tau_d)) - tau_c * (1.0 - np.exp(-s / tau_c))
+        y_rec = y_fused - r_max * rec_int
 
         y_guide = np.where(DT_HOURS <= T_fused, y_rise, y_rec)
 
@@ -664,6 +678,7 @@ def apply_upstream_peak_constraint(
 
     y_const = np.maximum(0.0, y_const)
 
+    beyond_h = bool(time_constrained and T_up > float(HORIZON_HOURS))
     info = {
         "applied": True,
         "weight_used": round(w, 2),
@@ -675,7 +690,8 @@ def apply_upstream_peak_constraint(
         "target_time_raw": t_up,
         "target_time_plot": plot_target_time,
         "time_constrained": bool(time_constrained),
-        "beyond_6h": bool(time_constrained and T_up > float(HORIZON_HOURS)),
+        "beyond_horizon": beyond_h,
+        "beyond_6h": beyond_h,
         "target_lead_min": int(round(T_fused * 60.0)),
         "stato": upstream_target.get("stato", "Stimato"),
         "stazioni_guida": upstream_target.get("stazioni_guida", "Propagazione Monte-Valle"),
@@ -684,7 +700,7 @@ def apply_upstream_peak_constraint(
     return y_const, info
 
 
-def predict_univariate_6h(
+def predict_univariate_10h(
     bundle: dict,
     target_station: str,
     recent_series: pd.Series,
@@ -692,7 +708,7 @@ def predict_univariate_6h(
     upstream_weight: Optional[float] = None,
 ) -> Tuple[pd.DataFrame, dict]:
     """
-    Previsione UNIVARIATA a 6 ore (24 passi da 15 minuti) a partire dalla serie
+    Previsione UNIVARIATA a 10 ore (40 passi da 15 minuti) a partire dalla serie
     storica recente (minimo 4 valori, consigliati 6-12) della stazione scelta.
     """
     if target_station not in bundle["targets"]:
@@ -766,10 +782,14 @@ def predict_univariate_6h(
         index=pd.DatetimeIndex(future_times, name="timestamp"),
     )
 
-    # Su colmi piatti seleziona il primo istante che raggiunge il picco entro 1 cm
-    # (evita slittamenti artificiali di +45/+90 min sul plateau finale per differenze di pochi mm)
+    # Su colmi piatti del modello autonomo seleziona il primo istante entro 1 cm dal massimo
+    # (evita slittamenti di +45/+90 min sul plateau per pochi mm); sulla curva accoppiata C¹
+    # analitica usa invece il massimo esatto così l'orario di picco coincide con T_fused.
     pred_max = float(np.max(pred_levels))
-    peak_idx = int(np.argmax(pred_levels >= pred_max - 0.01))
+    if constraint_info.get("applied") and float(constraint_info.get("weight_used", 0.0)) >= 0.20:
+        peak_idx = int(np.argmax(pred_levels))
+    else:
+        peak_idx = int(np.argmax(pred_levels >= pred_max - 0.01))
     peak_val = float(pred_levels[peak_idx])
     peak_time = future_times[peak_idx]
     peak_hw = float(hw_arr[peak_idx])
@@ -787,7 +807,7 @@ def predict_univariate_6h(
 
     if peak_val >= y0 + 0.05:
         if peak_idx == len(pred_levels) - 1:
-            phase = "In crescita continua (colmo possibile oltre +6h)"
+            phase = "In crescita continua (colmo possibile oltre +10h)"
         elif peak_idx <= 3:
             phase = "Picco imminente (entro 1 ora)"
         elif a0 > 0.08:
@@ -824,21 +844,29 @@ def predict_univariate_6h(
     return forecast_df, summary
 
 
+# Alias di retrocompatibilità
+predict_univariate_6h = predict_univariate_10h
+
+
 def main() -> None:
     files = discover_arpae_csv_files(BASE_DIR)
     print(f"File storici Arpae-SIMC rilevati dinamicamente ({len(files)}): {[p.name for p in files]}")
-    print(f"Addestramento modello UNIVARIATO 6 ore ({', '.join(TARGET_STATIONS)})...")
+    print(f"Addestramento modello UNIVARIATO 10 ore ({', '.join(TARGET_STATIONS)})...")
     _, metrics = train_and_evaluate(base_dir=BASE_DIR)
 
     print("\n" + "=" * 96)
-    print(f"CALIBRAZIONE MODELLO UNIVARIATO 6 ORE FIUME SENIO SU {metrics['n_events']} EVENTI STORICI: {', '.join(metrics['event_names'])}")
+    print(f"CALIBRAZIONE MODELLO UNIVARIATO 10 ORE FIUME SENIO SU {metrics['n_events']} EVENTI STORICI: {', '.join(metrics['event_names'])}")
     print("=" * 96)
-    print(f"Banda di confidenza: +1h ±{BAND_HALFWIDTH_BY_H[4]:.2f}m | +2h ±{BAND_HALFWIDTH_BY_H[8]:.2f}m | +4h ±{BAND_HALFWIDTH_BY_H[16]:.2f}m | +6h ±{BAND_HALFWIDTH_BY_H[24]:.2f}m")
+    print(
+        f"Banda di confidenza: +1h ±{BAND_HALFWIDTH_BY_H[4]:.2f}m | +2h ±{BAND_HALFWIDTH_BY_H[8]:.2f}m | "
+        f"+6h ±{BAND_HALFWIDTH_BY_H[24]:.2f}m | +10h ±{BAND_HALFWIDTH_BY_H[40]:.2f}m"
+    )
 
     for target in TARGET_STATIONS:
         m = metrics[target]
         print(
-            f"\n>>> {target} | LOEO RMSE +1h:{m['rmse_1h']:.2f}m +2h:{m['rmse_2h']:.2f}m +4h:{m['rmse_4h']:.2f}m +6h:{m['rmse_6h']:.2f}m | "
+            f"\n>>> {target} | LOEO RMSE +1h:{m['rmse_1h']:.2f}m +2h:{m['rmse_2h']:.2f}m +4h:{m['rmse_4h']:.2f}m "
+            f"+6h:{m['rmse_6h']:.2f}m +8h:{m['rmse_8h']:.2f}m +10h:{m['rmse_10h']:.2f}m | "
             f"Media correzione vs parabola: {m['mean_lift_vs_parabola_m']:+.2f}m, {m['mean_delay_vs_parabola_min']:+d} min"
         )
         for r in m["calibration_tests"]:

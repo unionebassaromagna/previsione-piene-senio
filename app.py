@@ -10,7 +10,7 @@ Web App locale Streamlit per il monitoraggio e la previsione delle piene sul Fiu
   con valore numerico di livello inserito. Salva in st.session_state i picchi
   stimati per Ponte Felisio, Cotignola, Fusignano e Alfonsine.
 - Scheda 2: '📈 Previsione Curva Singolo Idrometro'
-  Previsione univariata a 6 ore (24 passi da 15 minuti) per Ponte Felisio, Cotignola,
+  Previsione univariata a 10 ore (40 passi da 15 minuti) per Ponte Felisio, Cotignola,
   Fusignano o Alfonsine con persistenza separata in st.session_state, controlli
   integrati sopra la tabella, e raccordo fluido opzionale (st.toggle attivo di
   default) con il picco stimato dalla Scheda 1 (Target da Propagazione Monte-Valle).
@@ -218,7 +218,7 @@ from modello_predittivo import (
     MODEL_PATH,
     compute_auto_upstream_weight,
     load_model_bundle,
-    predict_univariate_6h,
+    predict_univariate_10h,
 )
 from propagazione_picchi import (
     BASIN_STATIONS_META,
@@ -1015,7 +1015,7 @@ def create_univariate_figure(
     fc_label = (
         f"Previsione fusa (Monte {fc_w_pct}% / Locale {100 - fc_w_pct}%)"
         if is_coupled
-        else "Previsione univariata (+6 ore)"
+        else "Previsione univariata (+10 ore)"
     )
     fig.add_trace(
         go.Scatter(
@@ -1049,7 +1049,7 @@ def create_univariate_figure(
                 line=dict(color="#991b1b", width=2),
             ),
             hovertemplate=(
-                f"<b>PICCO PREVISTO (6h)</b><br>"
+                f"<b>PICCO PREVISTO (10h)</b><br>"
                 f"Livello: <b>{fmt_it(peak_val)} m</b> (±{fmt_it(peak_hw)} m)<br>"
                 f"Intervallo: <b>{fmt_it(peak_min)} – {fmt_it(peak_max)} m</b><br>"
                 f"{time_line}<extra></extra>"
@@ -1063,13 +1063,13 @@ def create_univariate_figure(
         y_tgt = float(up_info["target_level_m"])
         t_tgt_str = t_tgt.strftime("%d/%m %H:%M")
 
-        if up_info.get("beyond_6h"):
+        if up_info.get("beyond_horizon", up_info.get("beyond_6h")):
             fig.add_trace(
                 go.Scatter(
                     x=[fc_x[-1], t_tgt],
                     y=[fc_y[-1], y_tgt],
                     mode="lines",
-                    name="Raccordo verso Target oltre +6h",
+                    name="Raccordo verso Target oltre +10h",
                     line=dict(color="#059669", width=2.2, dash="dash"),
                     hoverinfo="skip",
                 )
@@ -1195,7 +1195,7 @@ def create_univariate_figure(
     )
     fig.update_layout(
         title=dict(
-            text=f"Previsione a 6 Ore — {target_station}{title_suffix}",
+            text=f"Previsione a 10 Ore — {target_station}{title_suffix}",
             font=dict(size=18, color="#0f172a"),
             y=0.97,
         ),
@@ -1555,7 +1555,7 @@ with tab_single:
         opt_c1, opt_c2, opt_c3, opt_c4, opt_c5 = st.columns(5)
         with opt_c1:
             show_ci = st.checkbox(
-                "Banda di confidenza (±0,25→±0,45 m)",
+                "Banda di confidenza (±0,25→±0,65 m)",
                 value=True,
                 key="opt_show_ci",
             )
@@ -1614,7 +1614,7 @@ with tab_single:
     # --- INTEGRAZIONE CON SCHEDA 1 (TARGET DA PROPAGAZIONE MONTE -> VALLE) ---
     prop_est_for_target: Optional[dict] = st.session_state.get("prop_estimates", {}).get(target_station)
 
-    st.subheader(f"Previsione Curva a 6 Ore — {target_station}")
+    st.subheader(f"Previsione Curva a 10 Ore — {target_station}")
 
     # Chiavi dedicate per stazione corrente ('df_ponte_felisio', 'df_cotignola', 'df_fusignano', 'df_alfonsine')
     df_key = f"df_{active_slug}"
@@ -1827,7 +1827,7 @@ with tab_single:
                 )
                 cached_fc = st.session_state.get(single_fc_cache_key)
                 if cached_fc is None or cached_fc.get("key") != fc_key:
-                    forecast_df, summary = predict_univariate_6h(
+                    forecast_df, summary = predict_univariate_10h(
                         bundle,
                         target_station,
                         obs_series,
@@ -1903,7 +1903,7 @@ with tab_single:
                 peak_card_title = (
                     f"Picco previsto (Monte {w_used_pct}% / Locale {100 - w_used_pct}%)"
                     if is_coupled
-                    else "Picco previsto (prossime 6h)"
+                    else "Picco previsto (prossime 10h)"
                 )
                 peak_sub_line2 = (
                     f"Locale: <b>{fmt_it(summary['autonomous_peak_m'])} m</b> · "
@@ -1949,10 +1949,10 @@ with tab_single:
         st.divider()
         st.plotly_chart(single_fc_bundle["fig"], width="stretch")
 
-        with st.expander("📋 Tabella numerica della previsione a 6 ore (24 passi da 15 minuti)", expanded=False):
+        with st.expander("📋 Tabella numerica della previsione a 10 ore (40 passi da 15 minuti)", expanded=False):
             st.dataframe(single_fc_bundle["display_tbl_df"], width="stretch", hide_index=True)
             st.download_button(
-                label="⬇️ Scarica previsione 6h (CSV formato italiano)",
+                label="⬇️ Scarica previsione 10h (CSV formato italiano)",
                 data=single_fc_bundle["csv_out"],
                 file_name=f"previsione_{target_station.lower().replace(' ', '_')}_{summary['last_obs_time'].strftime('%Y%m%d_%H%M')}.csv",
                 mime="text/csv",
@@ -1975,17 +1975,18 @@ with tab_calib:
         st.caption("Nota: `*` indica misura interrotta da blackout sensore (esclusa dal calcolo di Δt e regressione).")
 
     st.divider()
-    st.markdown("### 2. Calibrazione Modello Univariato 6h — Ponte Felisio, Cotignola, Fusignano & Alfonsine (Scheda 2)")
+    st.markdown("### 2. Calibrazione Modello Univariato 10h — Ponte Felisio, Cotignola, Fusignano & Alfonsine (Scheda 2)")
     for st_name in SINGLE_STATIONS:
         m_st = metrics_data.get(st_name)
         if not m_st:
             continue
         st.markdown(f"#### {st_name}")
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4, c5 = st.columns(5)
         c1.metric("Incremento picco vs parabola", f"{fmt_it(m_st['mean_lift_vs_parabola_m'], signed=True)} m", "Target: ~ +0,50 m")
         c2.metric("Ritardo picco vs parabola", f"{m_st['mean_delay_vs_parabola_min']:+d} min", "Target: ~ +60 min (4 step)")
         c3.metric("LOEO RMSE (+2h)", f"{fmt_it(m_st['rmse_2h'])} m", "Banda: ±0,25 m")
         c4.metric("LOEO RMSE (+6h)", f"{fmt_it(m_st['rmse_6h'])} m", "Banda: ±0,45 m")
+        c5.metric("LOEO RMSE (+10h)", f"{fmt_it(m_st.get('rmse_10h'))} m", "Banda: ±0,65 m")
 
         df_cal = calib_tables_cached.get(st_name)
         if df_cal is not None and not df_cal.empty:
