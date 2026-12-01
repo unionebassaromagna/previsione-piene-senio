@@ -568,7 +568,6 @@ def compute_observed_delta_t_str(
 def build_empty_propagation_table() -> pd.DataFrame:
     """
     Tabella iniziale ordinata idrograficamente da monte a valle (Fiume Senio):
-    - Colonna 'Fiume' visibile a destra di 'Stazione' ('Fiume Senio').
     - Colonna 'Settore Bacino' presente ma nascosta di default nella vista.
     - Prima riga (Casola Valsenio): data/ora corrente arrotondata per difetto al minuto :00.
     - Ogni riga successiva verso valle: +1 ora e 30 minuti (+90 min) rispetto alla precedente.
@@ -582,7 +581,6 @@ def build_empty_propagation_table() -> pd.DataFrame:
     return pd.DataFrame(
         {
             "Stazione": [m[0] for m in BASIN_STATIONS_META],
-            "Fiume": [STATION_RIVER[m[0]] for m in BASIN_STATIONS_META],
             "Settore Bacino": [m[1] for m in BASIN_STATIONS_META],
             PROP_COL_TIME: prefilled_times,
             PROP_COL_LEVEL: [""] * len(BASIN_STATIONS_META),
@@ -778,10 +776,9 @@ def create_propagation_profile_figure(results: List[dict]) -> go.Figure:
 # ---------------------------------------------------------------------------
 # Funzioni Scheda 2 — Previsione Curva Singolo Idrometro + Raccordo Monte-Valle
 # ---------------------------------------------------------------------------
-def build_empty_input_table(n_quarters: int = 12) -> pd.DataFrame:
+def build_empty_input_table(n_rows: int = 4) -> pd.DataFrame:
     now = pd.Timestamp.now().floor("15min")
-    start = now - pd.Timedelta(minutes=15 * n_quarters)
-    idx = pd.date_range(start, now, freq="15min")
+    idx = pd.date_range(end=now, periods=max(1, int(n_rows)), freq="15min")
     return pd.DataFrame(
         {
             "Data/Ora": idx.strftime("%Y-%m-%d %H:%M"),
@@ -1289,10 +1286,8 @@ with tab_prop:
         st.session_state["prop_table_ver"] = 0
     if "prop_input_df" not in st.session_state:
         st.session_state["prop_input_df"] = build_empty_propagation_table()
-    elif "Fiume" not in st.session_state["prop_input_df"].columns:
-        df_tmp = st.session_state["prop_input_df"].copy()
-        df_tmp.insert(1, "Fiume", df_tmp["Stazione"].map(STATION_RIVER).fillna("Fiume Senio"))
-        st.session_state["prop_input_df"] = df_tmp
+    elif "Fiume" in st.session_state["prop_input_df"].columns:
+        st.session_state["prop_input_df"] = st.session_state["prop_input_df"].drop(columns=["Fiume"])
 
     c_p1, c_p2 = st.columns([3.7, 1.3], vertical_alignment="center")
     with c_p1:
@@ -1308,14 +1303,13 @@ with tab_prop:
             st.session_state["prop_table_ver"] += 1
             st.rerun()
 
-    prop_col_order = ["Stazione", "Fiume", PROP_COL_TIME, PROP_COL_LEVEL]
+    prop_col_order = ["Stazione", PROP_COL_TIME, PROP_COL_LEVEL]
 
     edited_prop_df = st.data_editor(
         st.session_state["prop_input_df"],
         column_order=prop_col_order,
         column_config={
             "Stazione": st.column_config.TextColumn("Stazione", disabled=True, width="medium"),
-            "Fiume": st.column_config.TextColumn("Fiume", disabled=True, width="small"),
             "Settore Bacino": st.column_config.TextColumn("Settore Bacino", disabled=True, width="medium"),
             PROP_COL_TIME: st.column_config.TextColumn(
                 PROP_COL_TIME,
@@ -1433,7 +1427,6 @@ with tab_prop:
                 summary_rows.append(
                     {
                         "Stazione": r["stazione"],
-                        "Fiume": STATION_RIVER[r["stazione"]],
                         "Settore Bacino": r["settore"],
                         "Stato": badge_st,
                         "Livello Picco (m)": fmt_it(r["livello_m"]),
@@ -1482,7 +1475,6 @@ with tab_prop:
 
         summary_col_order = [
             "Stazione",
-            "Fiume",
             "Stato",
             "Livello Picco (m)",
             "Stato / Scarto Soglia",
@@ -1503,7 +1495,6 @@ with tab_prop:
             column_order=summary_col_order,
             column_config={
                 "Stazione": st.column_config.TextColumn("Stazione", width="small"),
-                "Fiume": st.column_config.TextColumn("Fiume", width="small"),
                 "Stato": st.column_config.TextColumn("Stato", width="small"),
                 "Livello Picco (m)": st.column_config.TextColumn("Livello (m)", width="small"),
                 "Stato / Scarto Soglia": st.column_config.TextColumn("Stato / Scarto Soglia", width="medium"),
@@ -1542,7 +1533,7 @@ with tab_prop:
 with tab_single:
     # --- PANNELLO CONTROLLI INTEGRATO (ex Sidebar) ---
     with st.container(border=True):
-        ctrl_c1, ctrl_c2, ctrl_c3 = st.columns([2.1, 1.3, 1.3], vertical_alignment="center")
+        ctrl_c1, ctrl_c2 = st.columns([2.2, 1.4], vertical_alignment="center")
         with ctrl_c1:
             target_station = st.radio(
                 "Idrometro target",
@@ -1559,14 +1550,6 @@ with tab_single:
                 index=0,
                 horizontal=True,
                 key="single_input_mode",
-            )
-        with ctrl_c3:
-            n_quarters = st.selectbox(
-                "Righe iniziali tabella (quarti d'ora)",
-                options=[8, 12],
-                index=1,
-                format_func=lambda q: f"{q} quarti d'ora ({q // 4} ore — {q + 1} righe)",
-                key="single_n_quarters",
             )
 
         opt_c1, opt_c2, opt_c3, opt_c4, opt_c5 = st.columns(5)
@@ -1604,7 +1587,7 @@ with tab_single:
     # --- INIZIALIZZAZIONE & PERSISTENZA SEPARATA PONTE FELISIO / COTIGNOLA / FUSIGNANO / ALFONSINE ---
     for slug in STATION_STATE_SLUG.values():
         if f"df_{slug}" not in st.session_state:
-            st.session_state[f"df_{slug}"] = build_empty_input_table(n_quarters)
+            st.session_state[f"df_{slug}"] = build_empty_input_table(4)
             st.session_state[f"df_{slug}_base"] = st.session_state[f"df_{slug}"].copy()
             st.session_state[f"editor_ver_{slug}"] = 0
         if f"paste_{slug}" not in st.session_state:
@@ -1614,8 +1597,6 @@ with tab_single:
         st.session_state["prev_single_station"] = target_station
     if "prev_single_mode" not in st.session_state:
         st.session_state["prev_single_mode"] = input_mode
-    if "prev_single_n_quarters" not in st.session_state:
-        st.session_state["prev_single_n_quarters"] = n_quarters
 
     active_slug = STATION_STATE_SLUG[target_station]
 
@@ -1629,15 +1610,6 @@ with tab_single:
         st.session_state[f"editor_ver_{active_slug}"] += 1
         st.session_state["prev_single_station"] = target_station
         st.session_state["prev_single_mode"] = input_mode
-
-    # Se cambia il numero di righe iniziali, aggiorna solo le tabelle ancora vuote (preserva i dati digitati)
-    if st.session_state["prev_single_n_quarters"] != n_quarters:
-        for slug in STATION_STATE_SLUG.values():
-            if not has_any_typed_level(st.session_state[f"df_{slug}"]):
-                st.session_state[f"df_{slug}"] = build_empty_input_table(n_quarters)
-                st.session_state[f"df_{slug}_base"] = st.session_state[f"df_{slug}"].copy()
-                st.session_state[f"editor_ver_{slug}"] += 1
-        st.session_state["prev_single_n_quarters"] = n_quarters
 
     # --- INTEGRAZIONE CON SCHEDA 1 (TARGET DA PROPAGAZIONE MONTE -> VALLE) ---
     prop_est_for_target: Optional[dict] = st.session_state.get("prop_estimates", {}).get(target_station)
@@ -1665,7 +1637,7 @@ with tab_single:
                 )
             with c_reset:
                 if st.button(f"🗑️ Svuota {target_station}", width="stretch"):
-                    st.session_state[df_key] = build_empty_input_table(n_quarters)
+                    st.session_state[df_key] = build_empty_input_table(4)
                     st.session_state[base_key] = st.session_state[df_key].copy()
                     st.session_state[ver_key] += 1
                     st.rerun()
@@ -1686,7 +1658,7 @@ with tab_single:
                 },
                 num_rows="dynamic",
                 width="stretch",
-                height=395 if n_quarters == 12 else 335,
+                height=220,
                 key=f"single_editor_{df_key}_{st.session_state[ver_key]}",
             )
             # Persiste sempre nella chiave canonica separata ('df_ponte_felisio', 'df_cotignola', 'df_fusignano', 'df_alfonsine')
